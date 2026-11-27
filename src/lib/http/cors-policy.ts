@@ -2,7 +2,7 @@
  * Exact-match browser origin policy for the Collaborate API.
  *
  * Allowed origins (exact scheme + host + port, no wildcards):
- *  1. Production frontends: https://collaborate.aitathastu.com, https://collaborate-umber.vercel.app
+ *  1. Production frontend: https://collaborate.aitathastu.com
  *  2. Origins listed in NEXT_PUBLIC_APP_URL (comma-separated; already used for redirects)
  *  3. Explicitly approved previews in CORS_ALLOWED_ORIGINS (comma-separated exact origins)
  *  4. Outside production only: http://localhost:3000, :3001, :4000
@@ -11,7 +11,7 @@
  * AI Tathastu / payment webhooks, health checks) are not browser cross-origin requests
  * and are unaffected; they rely on their own authentication.
  */
-const PRODUCTION_ORIGINS = ['https://collaborate.aitathastu.com', 'https://collaborate-umber.vercel.app'];
+const PRODUCTION_ORIGINS = ['https://collaborate.aitathastu.com'];
 const DEV_ORIGINS = ['http://localhost:3000', 'http://localhost:3001', 'http://localhost:4000'];
 
 /** Normalizes to an exact origin or returns null for anything malformed / non-http(s) / path-bearing. */

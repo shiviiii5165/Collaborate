@@ -58,7 +58,7 @@ console.log('\n=== CORS + payment webhook suite ===\n');
 // CORS
 // ---------------------------------------------------------------------------
 await test('Production origins receive credentialed CORS headers', async () => {
-  for (const origin of ['https://collaborate.aitathastu.com', 'https://collaborate-umber.vercel.app']) {
+  for (const origin of ['https://collaborate.aitathastu.com']) {
     const res = await preflight(origin);
     assert.strictEqual(res.headers['access-control-allow-origin'], origin);
     assert.strictEqual(res.headers['access-control-allow-credentials'], 'true');
@@ -68,6 +68,7 @@ await test('Production origins receive credentialed CORS headers', async () => {
 await test('Wildcard *.vercel.app and *.aitathastu.com lookalikes are rejected', async () => {
   for (const origin of [
     'https://attacker.vercel.app',
+    'https://collaborate-umber.vercel.app', // retired frontend, no longer trusted
     'https://collaborate-umber-evil.vercel.app',
     'https://evil.aitathastu.com',
     'https://collaborate.aitathastu.com.evil.example',

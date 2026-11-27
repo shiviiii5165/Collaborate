@@ -14,6 +14,8 @@ import { QuotaPaywallModal } from '@/components/QuotaPaywallModal';
 import { ProfileEditModal } from '@/components/ProfileEditModal';
 import { SettingsView } from '@/components/SettingsView';
 import { AuthModal } from '@/components/AuthModal';
+import { Landing } from '@/components/landing/Landing';
+import { SignIn } from '@/components/landing/SignIn';
 import { HomeFeed, PostList, ProfilePosts, SinglePost, TrendingCard } from '@/components/feed/Feed';
 import { getSsoErrorMessage } from '@/lib/auth/sso-errors';
 import { MemberProfile, RecommendationMatch } from '@/lib/types';
@@ -34,7 +36,9 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 
-export type AuthState = 'INITIALIZING' | 'AUTHENTICATED' | 'UNAUTHENTICATED' | 'TEMPORARY_ERROR';
+const SESSION_HINT_KEY = 'collaborate.hasSession';
+
+export type AuthState ='INITIALIZING' | 'AUTHENTICATED' | 'UNAUTHENTICATED' | 'TEMPORARY_ERROR';
 
 export default function CollaborateApp() {
   const [currentUser, setCurrentUser] = useState<MemberProfile | null>(null);
@@ -56,14 +60,38 @@ export default function CollaborateApp() {
   // Authentication State Machine
   const [authState, setAuthState] = useState<AuthState>('INITIALIZING');
   const [authErrorMessage, setAuthErrorMessage] = useState<string>('');
-  const [authPortalMode, setAuthPortalMode] = useState<'login' | 'register'>('login');
-  const [portalEmail, setPortalEmail] = useState('');
-  const [portalPassword, setPortalPassword] = useState('');
-  const [portalFullName, setPortalFullName] = useState('');
-  const [portalHeadline, setPortalHeadline] = useState('');
-  const [portalIsUnder18, setPortalIsUnder18] = useState(false);
-  const [portalLoading, setPortalLoading] = useState(false);
   const [portalError, setPortalError] = useState('');
+
+  // Signed-out visitors: landing page first, then the AI Tathastu sign-in screen.
+  const [publicView, setPublicView] = useState<'landing' | 'signin'>('landing');
+  // Set once this browser has had a signed-in session, so returning members see the session
+  // check instead of a landing page flash. null until read on the client (avoids hydration mismatch).
+  const [hasSessionHint, setHasSessionHint] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    try {
+      // auth_success: just back from AI Tathastu, so wait for the session instead of flashing the landing page.
+      const returningFromSso = new URLSearchParams(window.location.search).has('auth_success');
+      setHasSessionHint(returningFromSso || window.localStorage.getItem(SESSION_HINT_KEY) === '1');
+    } catch {
+      setHasSessionHint(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (authState === 'AUTHENTICATED') window.localStorage.setItem(SESSION_HINT_KEY, '1');
+      else if (authState === 'UNAUTHENTICATED') window.localStorage.removeItem(SESSION_HINT_KEY);
+    } catch {
+      /* storage blocked: the hint is only cosmetic */
+    }
+  }, [authState]);
+
+  const showSignIn = () => {
+    setPortalError('');
+    setPublicView('signin');
+    window.scrollTo(0, 0);
+  };
 
   // AI Tathastu SSO (login page)
   const [ssoAvailable, setSsoAvailable] = useState<boolean | null>(null);
@@ -184,68 +212,6 @@ export default function CollaborateApp() {
     return () => clearTimeout(watchdog);
   }, []);
 
-  const handlePortalLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPortalLoading(true);
-    setPortalError('');
-    try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: portalEmail.trim(), password: portalPassword }),
-      });
-      const data = await res.json();
-      if (res.ok && data.member) {
-        setCurrentUser(data.member);
-        setAuthState('AUTHENTICATED');
-        setPortalPassword('');
-      } else {
-        setPortalError(data.error || 'Invalid credentials. Please verify your email and password.');
-      }
-    } catch (err: any) {
-      setPortalError(err.message || 'Network error during login.');
-    } finally {
-      setPortalLoading(false);
-    }
-  };
-
-  const handlePortalRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPortalLoading(true);
-    setPortalError('');
-    try {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: portalEmail.trim(),
-          password: portalPassword,
-          fullName: portalFullName.trim(),
-          headline: portalHeadline.trim() || 'Collaborate Member',
-          isUnder18: portalIsUnder18,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.member) {
-        setCurrentUser(data.member);
-        setAuthState('AUTHENTICATED');
-        setPortalPassword('');
-      } else {
-        setPortalError(data.error || 'Registration failed. Please verify your details.');
-      }
-    } catch (err: any) {
-      setPortalError(err.message || 'Network error during registration.');
-    } finally {
-      setPortalLoading(false);
-    }
-  };
-
-  const handleQuickDemoFill = (email: string, pass: string) => {
-    setPortalEmail(email);
-    setPortalPassword(pass);
-    setPortalError('');
-  };
-
   // Discover is paged by the server (20 people per request). Page 1 replaces the list (first load,
   // search or skill change); later pages are appended as the member scrolls.
   const DISCOVER_PAGE_SIZE = 20;
@@ -355,9 +321,10 @@ export default function CollaborateApp() {
     const authError = params.get('auth_error');
     const authSuccess = params.get('auth_success');
     if (authError) {
+      // Coming back from AI Tathastu with a problem: show it on the sign-in screen, not the landing page.
+      setPublicView('signin');
       if (authError === 'account_link_required') {
         setLinkRequired(true);
-        setAuthPortalMode('login');
       }
       // Set after fetchCurrentUserData() clears portalError on mount.
       setTimeout(() => setPortalError(getSsoErrorMessage(authError)), 0);
@@ -509,9 +476,20 @@ export default function CollaborateApp() {
   };
 
   // --------------------------------------------------------------------------
+  // First-time visitors (no session hint, no OAuth return in progress) see the landing page
+  // immediately while the session check runs in the background; a signed-in result swaps
+  // straight into the app.
+  // --------------------------------------------------------------------------
+  const publicFirst = hasSessionHint === false && authState !== 'AUTHENTICATED';
+  if (hasSessionHint === null && authState === 'INITIALIZING') {
+    // One client tick before localStorage is read: a plain background, no spinner flash.
+    return <div style={{ minHeight: '100vh', background: '#fdf8f1' }} />;
+  }
+
+  // --------------------------------------------------------------------------
   // STATE 1: INITIALIZING (Indicates active session bootstrap)
   // --------------------------------------------------------------------------
-  if (authState === 'INITIALIZING') {
+  if (authState === 'INITIALIZING' && !publicFirst) {
     return (
       <div
         style={{
@@ -543,7 +521,10 @@ export default function CollaborateApp() {
             }}
           />
           <button
-            onClick={() => setAuthState('UNAUTHENTICATED')}
+            onClick={() => {
+              setPublicView('signin');
+              setAuthState('UNAUTHENTICATED');
+            }}
             style={{
               background: 'transparent',
               border: 'none',
@@ -564,7 +545,7 @@ export default function CollaborateApp() {
   // --------------------------------------------------------------------------
   // STATE 2: TEMPORARY_ERROR (Network timeout, 5xx server outage, or database issue)
   // --------------------------------------------------------------------------
-  if (authState === 'TEMPORARY_ERROR') {
+  if (authState === 'TEMPORARY_ERROR' && !publicFirst) {
     return (
       <div
         style={{
@@ -632,7 +613,10 @@ export default function CollaborateApp() {
               Retry Connection
             </button>
             <button
-              onClick={() => setAuthState('UNAUTHENTICATED')}
+              onClick={() => {
+              setPublicView('signin');
+              setAuthState('UNAUTHENTICATED');
+            }}
               style={{
                 background: '#F1F5F9',
                 color: '#334155',
@@ -653,158 +637,46 @@ export default function CollaborateApp() {
   }
 
   // --------------------------------------------------------------------------
-  // STATE 3: UNAUTHENTICATED (Dedicated Collaborate Login & Registration Portal)
+  // STATE 3: UNAUTHENTICATED: public landing page, then AI Tathastu sign-in
   // --------------------------------------------------------------------------
-  if (authState === 'UNAUTHENTICATED' || !currentUser) {
+  if (publicFirst || authState === 'UNAUTHENTICATED' || !currentUser) {
+    if (publicView === 'landing') {
+      return <Landing onSignIn={showSignIn} />;
+    }
     return (
-      <div
-        style={{
-          minHeight: '100vh',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: 'linear-gradient(135deg, #F8FAFC 0%, #EEF2F6 100%)',
-          fontFamily: 'var(--font-sans, sans-serif)',
-          padding: 24,
+      <SignIn
+        error={portalError}
+        redirecting={ssoRedirecting}
+        ssoAvailable={ssoAvailable}
+        onContinue={handleTathastuSso}
+        onBack={() => {
+          setPortalError('');
+          setLinkRequired(false);
+          setPublicView('landing');
+          window.scrollTo(0, 0);
         }}
-      >
-        <div
-          style={{
-            background: '#FFFFFF',
-            border: '1px solid #E2E8F0',
-            borderRadius: 20,
-            padding: 36,
-            maxWidth: 480,
-            width: '100%',
-            boxShadow: '0 20px 40px -15px rgba(15, 23, 42, 0.08)',
-          }}
-        >
-          {/* Brand Header */}
-          <div style={{ textAlign: 'center', marginBottom: 28 }}>
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                background: 'rgba(99, 102, 241, 0.08)',
-                color: '#4F46E5',
-                padding: '4px 12px',
-                borderRadius: 999,
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                marginBottom: 12,
-              }}
-            >
-              <Sparkles size={13} />
-              AI Tathastu Network
-            </div>
-            <h1 style={{ fontSize: '1.8rem', fontWeight: 800, color: '#4F46E5', margin: '0 0 6px' }}>
-              Collaborate<span style={{ color: '#0F172A' }}>.</span>
-            </h1>
-            <p style={{ color: '#64748B', fontSize: '0.88rem', margin: 0 }}>
-              Great work begins with the right people. Independent professional networking for AI builders.
-            </p>
-          </div>
-
-          {/* Tab Selector: Sign In vs Create Account */}
-          <div
-            style={{
-              display: 'flex',
-              background: '#F1F5F9',
-              borderRadius: 10,
-              padding: 4,
-              marginBottom: 24,
-            }}
-          >
-            <button
-              onClick={() => {
-                setAuthPortalMode('login');
-                setPortalError('');
-              }}
-              style={{
-                flex: 1,
-                padding: '9px 0',
-                border: 'none',
-                borderRadius: 7,
-                fontSize: '0.88rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                background: authPortalMode === 'login' ? '#FFFFFF' : 'transparent',
-                color: authPortalMode === 'login' ? '#0F172A' : '#64748B',
-                boxShadow: authPortalMode === 'login' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              Sign In
-            </button>
-            <button
-              onClick={() => {
-                setAuthPortalMode('register');
-                setPortalError('');
-              }}
-              style={{
-                flex: 1,
-                padding: '9px 0',
-                border: 'none',
-                borderRadius: 7,
-                fontSize: '0.88rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                background: authPortalMode === 'register' ? '#FFFFFF' : 'transparent',
-                color: authPortalMode === 'register' ? '#0F172A' : '#64748B',
-                boxShadow: authPortalMode === 'register' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              Create Account
-            </button>
-          </div>
-
-          {/* Error Banner */}
-          {portalError && (
-            <div
-              role="alert"
-              aria-live="assertive"
-              style={{
-                background: '#FEF2F2',
-                border: '1px solid #FCA5A5',
-                color: '#B91C1C',
-                borderRadius: 8,
-                padding: '10px 14px',
-                fontSize: '0.84rem',
-                marginBottom: 20,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              <AlertCircle size={16} style={{ flexShrink: 0 }} aria-hidden="true" />
-              <span>{portalError}</span>
-            </div>
-          )}
-
-          {/* Existing-account link confirmation (after a verified AI Tathastu sign-in) */}
-          {linkRequired && (
+        linkSlot={
+          linkRequired ? (
             <form
               onSubmit={handleConfirmLink}
               aria-labelledby="link-confirm-heading"
               style={{
                 background: '#F0FDFA',
                 border: '1px solid #99F6E4',
-                borderRadius: 10,
+                borderRadius: 14,
                 padding: 16,
-                marginBottom: 20,
+                marginBottom: 18,
+                textAlign: 'left',
               }}
             >
-              <h2 id="link-confirm-heading" style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0F172A', margin: '0 0 6px' }}>
+              <h2 id="link-confirm-heading" style={{ fontSize: '0.92rem', fontWeight: 700, color: '#1c1f4a', margin: '0 0 6px' }}>
                 Link your AI Tathastu account
               </h2>
-              <p style={{ fontSize: '0.8rem', color: '#475569', margin: '0 0 12px', lineHeight: 1.45 }}>
-                For your security we never merge accounts by email alone. Enter your existing Collaborate password to
-                link it. Your password, connections and messages are kept unchanged.
+              <p style={{ fontSize: '0.8rem', color: '#4a4e78', margin: '0 0 12px', lineHeight: 1.45 }}>
+                You already have a Collaborate account with this email. Enter its password once to link it. Your
+                connections and messages stay exactly as they are.
               </p>
-              <label htmlFor="link-password" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
+              <label htmlFor="link-password" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#1c1f4a', marginBottom: 6 }}>
                 Collaborate password
               </label>
               <input
@@ -817,10 +689,9 @@ export default function CollaborateApp() {
                 style={{
                   width: '100%',
                   padding: '10px 12px',
-                  borderRadius: 8,
+                  borderRadius: 10,
                   border: '1px solid #CBD5E1',
                   fontSize: '1rem',
-                  boxSizing: 'border-box',
                   marginBottom: 10,
                 }}
               />
@@ -835,7 +706,7 @@ export default function CollaborateApp() {
                     background: linkLoading ? '#94A3B8' : '#0F766E',
                     color: '#FFFFFF',
                     border: 'none',
-                    borderRadius: 8,
+                    borderRadius: 10,
                     fontWeight: 600,
                     cursor: linkLoading ? 'not-allowed' : 'pointer',
                   }}
@@ -855,7 +726,7 @@ export default function CollaborateApp() {
                     background: '#FFFFFF',
                     color: '#334155',
                     border: '1px solid #CBD5E1',
-                    borderRadius: 8,
+                    borderRadius: 10,
                     fontWeight: 600,
                     cursor: 'pointer',
                   }}
@@ -864,298 +735,9 @@ export default function CollaborateApp() {
                 </button>
               </div>
             </form>
-          )}
-
-          {/* Continue with AI Tathastu (central SSO) */}
-          <button
-            type="button"
-            onClick={handleTathastuSso}
-            disabled={ssoRedirecting}
-            aria-busy={ssoRedirecting}
-            aria-describedby={ssoAvailable === false ? 'sso-unavailable-hint' : undefined}
-            style={{
-              width: '100%',
-              minHeight: 48,
-              background: ssoRedirecting ? '#5EAAA2' : '#0F766E',
-              color: '#FFFFFF',
-              border: 'none',
-              borderRadius: 8,
-              padding: '12px 16px',
-              fontSize: '0.94rem',
-              fontWeight: 600,
-              cursor: ssoRedirecting ? 'wait' : 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              opacity: ssoAvailable === false ? 0.75 : 1,
-              touchAction: 'manipulation',
-            }}
-          >
-            <Sparkles size={16} aria-hidden="true" />
-            <span>{ssoRedirecting ? 'Redirecting to AI Tathastu…' : 'Continue with AI Tathastu'}</span>
-          </button>
-          {ssoAvailable === false && (
-            <p id="sso-unavailable-hint" style={{ fontSize: '0.74rem', color: '#64748B', textAlign: 'center', margin: '6px 0 0' }}>
-              AI Tathastu sign-in is not enabled on this environment yet.
-            </p>
-          )}
-
-          <div
-            aria-hidden="true"
-            style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '18px 0', color: '#94A3B8', fontSize: '0.74rem' }}
-          >
-            <div style={{ flex: 1, height: 1, background: '#E2E8F0' }} />
-            <span>{authPortalMode === 'login' ? 'OR SIGN IN WITH EMAIL' : 'OR CREATE A COLLABORATE ACCOUNT'}</span>
-            <div style={{ flex: 1, height: 1, background: '#E2E8F0' }} />
-          </div>
-
-          {/* Form */}
-          <form onSubmit={authPortalMode === 'login' ? handlePortalLogin : handlePortalRegister}>
-            {authPortalMode === 'register' && (
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                  Full Name
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <User size={16} color="#94A3B8" style={{ position: 'absolute', left: 12, top: 12 }} />
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Priya Sharma"
-                    value={portalFullName}
-                    onChange={(e) => setPortalFullName(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px 10px 38px',
-                      borderRadius: 8,
-                      border: '1px solid #CBD5E1',
-                      fontSize: '0.9rem',
-                      outline: 'none',
-                      boxSizing: 'border-box',
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                Email Address
-              </label>
-              <div style={{ position: 'relative' }}>
-                <Mail size={16} color="#94A3B8" style={{ position: 'absolute', left: 12, top: 12 }} />
-                <input
-                  type="email"
-                  required
-                  placeholder="name@company.com"
-                  value={portalEmail}
-                  onChange={(e) => setPortalEmail(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px 10px 38px',
-                    borderRadius: 8,
-                    border: '1px solid #CBD5E1',
-                    fontSize: '0.9rem',
-                    outline: 'none',
-                    boxSizing: 'border-box',
-                  }}
-                />
-              </div>
-            </div>
-
-            {authPortalMode === 'register' && (
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                  Professional Headline (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. GenAI Systems Engineer | IIT Delhi"
-                  value={portalHeadline}
-                  onChange={(e) => setPortalHeadline(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: 8,
-                    border: '1px solid #CBD5E1',
-                    fontSize: '0.9rem',
-                    outline: 'none',
-                    boxSizing: 'border-box',
-                  }}
-                />
-              </div>
-            )}
-
-            <div style={{ marginBottom: 20 }}>
-              <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                Password
-              </label>
-              <div style={{ position: 'relative' }}>
-                <Lock size={16} color="#94A3B8" style={{ position: 'absolute', left: 12, top: 12 }} />
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••••••"
-                  value={portalPassword}
-                  onChange={(e) => setPortalPassword(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px 10px 38px',
-                    borderRadius: 8,
-                    border: '1px solid #CBD5E1',
-                    fontSize: '0.9rem',
-                    outline: 'none',
-                    boxSizing: 'border-box',
-                  }}
-                />
-              </div>
-            </div>
-
-            {authPortalMode === 'register' && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  marginBottom: 20,
-                  background: '#F8FAFC',
-                  border: '1px solid #E2E8F0',
-                  borderRadius: 8,
-                  padding: 10,
-                }}
-              >
-                <input
-                  type="checkbox"
-                  id="under18Check"
-                  checked={portalIsUnder18}
-                  onChange={(e) => setPortalIsUnder18(e.target.checked)}
-                  style={{ marginTop: 2, cursor: 'pointer' }}
-                />
-                <label htmlFor="under18Check" style={{ fontSize: '0.78rem', color: '#475569', cursor: 'pointer', lineHeight: 1.4 }}>
-                  <strong>Student Account (Under 18):</strong> Enables automatic privacy-by-default and safeguarding protection against unsolicited adult contact.
-                </label>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={portalLoading}
-              style={{
-                width: '100%',
-                background: portalLoading ? '#94A3B8' : '#4F46E5',
-                color: '#FFFFFF',
-                border: 'none',
-                borderRadius: 8,
-                padding: '12px',
-                fontSize: '0.94rem',
-                fontWeight: 600,
-                cursor: portalLoading ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-                boxShadow: '0 4px 12px rgba(79, 70, 229, 0.25)',
-                transition: 'background 0.15s ease',
-              }}
-            >
-              {portalLoading ? (
-                <span>Authenticating...</span>
-              ) : authPortalMode === 'login' ? (
-                <>
-                  <span>Sign In to Collaborate</span>
-                  <ArrowRight size={16} />
-                </>
-              ) : (
-                <>
-                  <span>Create Account</span>
-                  <ArrowRight size={16} />
-                </>
-              )}
-            </button>
-          </form>
-
-          {/* Quick Demo Credentials Helper (Only visible if fixtures enabled) */}
-          {process.env.NEXT_PUBLIC_ENABLE_FIXTURES === 'true' && (
-            <div
-              style={{
-                marginTop: 24,
-                paddingTop: 18,
-                borderTop: '1px dashed #E2E8F0',
-                textAlign: 'center',
-              }}
-            >
-              <div style={{ fontSize: '0.76rem', fontWeight: 600, color: '#64748B', marginBottom: 8 }}>
-                BETA REVIEW QUICK-LOGIN
-              </div>
-              <div style={{ display: 'flex', gap: 6, justifyContent: 'center', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemoFill('rahulsharma@gmail.com', 'password123')}
-                  style={{
-                    background: '#F1F5F9',
-                    border: '1px solid #E2E8F0',
-                    borderRadius: 6,
-                    padding: '4px 10px',
-                    fontSize: '0.76rem',
-                    color: '#334155',
-                    cursor: 'pointer',
-                  }}
-                >
-                  Rahul Sharma (LPU)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemoFill('devika@test.collaborate.internal', 'SecureBeta123!')}
-                  style={{
-                    background: '#F1F5F9',
-                    border: '1px solid #E2E8F0',
-                    borderRadius: 6,
-                    padding: '4px 10px',
-                    fontSize: '0.76rem',
-                    color: '#334155',
-                    cursor: 'pointer',
-                  }}
-                >
-                  Devika Sen
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemoFill('amanverma@gmail.com', 'password123')}
-                  style={{
-                    background: '#F1F5F9',
-                    border: '1px solid #E2E8F0',
-                    borderRadius: 6,
-                    padding: '4px 10px',
-                    fontSize: '0.76rem',
-                    color: '#334155',
-                    cursor: 'pointer',
-                  }}
-                >
-                  Aman Verma
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Footer Security Badges */}
-          <div
-            style={{
-              marginTop: 20,
-              fontSize: '0.72rem',
-              color: '#94A3B8',
-              textAlign: 'center',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-          >
-            <ShieldCheck size={14} color="#10B981" />
-            <span>End-to-end encrypted session signing & scrypt credential hashing</span>
-          </div>
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
     );
   }
 
