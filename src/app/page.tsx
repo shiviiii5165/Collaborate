@@ -14,8 +14,7 @@ import { QuotaPaywallModal } from '@/components/QuotaPaywallModal';
 import { ProfileEditModal } from '@/components/ProfileEditModal';
 import { SettingsView } from '@/components/SettingsView';
 import { AuthModal } from '@/components/AuthModal';
-import { Landing } from '@/components/landing/Landing';
-import { SignIn } from '@/components/landing/SignIn';
+import { SignIn } from '@/components/auth/SignIn';
 import { HomeFeed, PostList, ProfilePosts, SinglePost, TrendingCard } from '@/components/feed/Feed';
 import { getSsoErrorMessage } from '@/lib/auth/sso-errors';
 import { MemberProfile, RecommendationMatch } from '@/lib/types';
@@ -62,15 +61,13 @@ export default function CollaborateApp() {
   const [authErrorMessage, setAuthErrorMessage] = useState<string>('');
   const [portalError, setPortalError] = useState('');
 
-  // Signed-out visitors: landing page first, then the AI Tathastu sign-in screen.
-  const [publicView, setPublicView] = useState<'landing' | 'signin'>('landing');
   // Set once this browser has had a signed-in session, so returning members see the session
-  // check instead of a landing page flash. null until read on the client (avoids hydration mismatch).
+  // check instead of a sign-in screen flash. null until read on the client (avoids hydration mismatch).
   const [hasSessionHint, setHasSessionHint] = useState<boolean | null>(null);
 
   useEffect(() => {
     try {
-      // auth_success: just back from AI Tathastu, so wait for the session instead of flashing the landing page.
+      // auth_success: just back from AI Tathastu, so wait for the session instead of flashing the sign-in screen.
       const returningFromSso = new URLSearchParams(window.location.search).has('auth_success');
       setHasSessionHint(returningFromSso || window.localStorage.getItem(SESSION_HINT_KEY) === '1');
     } catch {
@@ -87,11 +84,6 @@ export default function CollaborateApp() {
     }
   }, [authState]);
 
-  const showSignIn = () => {
-    setPortalError('');
-    setPublicView('signin');
-    window.scrollTo(0, 0);
-  };
 
   // AI Tathastu SSO (login page)
   const [ssoAvailable, setSsoAvailable] = useState<boolean | null>(null);
@@ -321,8 +313,6 @@ export default function CollaborateApp() {
     const authError = params.get('auth_error');
     const authSuccess = params.get('auth_success');
     if (authError) {
-      // Coming back from AI Tathastu with a problem: show it on the sign-in screen, not the landing page.
-      setPublicView('signin');
       if (authError === 'account_link_required') {
         setLinkRequired(true);
       }
@@ -476,7 +466,7 @@ export default function CollaborateApp() {
   };
 
   // --------------------------------------------------------------------------
-  // First-time visitors (no session hint, no OAuth return in progress) see the landing page
+  // First-time visitors (no session hint, no OAuth return in progress) see the sign-in screen
   // immediately while the session check runs in the background; a signed-in result swaps
   // straight into the app.
   // --------------------------------------------------------------------------
@@ -521,10 +511,7 @@ export default function CollaborateApp() {
             }}
           />
           <button
-            onClick={() => {
-              setPublicView('signin');
-              setAuthState('UNAUTHENTICATED');
-            }}
+            onClick={() => setAuthState('UNAUTHENTICATED')}
             style={{
               background: 'transparent',
               border: 'none',
@@ -613,10 +600,7 @@ export default function CollaborateApp() {
               Retry Connection
             </button>
             <button
-              onClick={() => {
-              setPublicView('signin');
-              setAuthState('UNAUTHENTICATED');
-            }}
+              onClick={() => setAuthState('UNAUTHENTICATED')}
               style={{
                 background: '#F1F5F9',
                 color: '#334155',
@@ -637,24 +621,15 @@ export default function CollaborateApp() {
   }
 
   // --------------------------------------------------------------------------
-  // STATE 3: UNAUTHENTICATED: public landing page, then AI Tathastu sign-in
+  // STATE 3: UNAUTHENTICATED: AI Tathastu sign-in
   // --------------------------------------------------------------------------
   if (publicFirst || authState === 'UNAUTHENTICATED' || !currentUser) {
-    if (publicView === 'landing') {
-      return <Landing onSignIn={showSignIn} />;
-    }
     return (
       <SignIn
         error={portalError}
         redirecting={ssoRedirecting}
         ssoAvailable={ssoAvailable}
         onContinue={handleTathastuSso}
-        onBack={() => {
-          setPortalError('');
-          setLinkRequired(false);
-          setPublicView('landing');
-          window.scrollTo(0, 0);
-        }}
         linkSlot={
           linkRequired ? (
             <form

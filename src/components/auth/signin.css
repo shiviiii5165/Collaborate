@@ -1,0 +1,166 @@
+/* Collaborate sign-in screen (signed-out visitors). */
+
+.ca-auth {
+  --ca-ivory: #fdf8f1;
+  --ca-ink: #1c1f4a;
+  --ca-ink-soft: #4a4e78;
+  --ca-muted: #6b6f93;
+  --ca-line: #ece3d6;
+  --ca-violet: #6d4aff;
+  --ca-pink: #ec4899;
+  --ca-sun-soft: #fff1d6;
+  --ca-serif: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --ca-sans: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  /* The app shell locks <body> scrolling, so this screen scrolls inside itself. */
+  height: 100dvh;
+  overflow-y: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  font-family: var(--ca-sans);
+  color: var(--ca-ink);
+  -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(45% 45% at 15% 15%, #ece6ff 0%, transparent 70%),
+    radial-gradient(45% 45% at 90% 85%, #ffe4dc 0%, transparent 70%),
+    radial-gradient(30% 30% at 85% 15%, #dcf6f0 0%, transparent 70%),
+    var(--ca-ivory);
+}
+.ca-auth * {
+  box-sizing: border-box;
+}
+
+.ca-card {
+  width: 100%;
+  max-width: 440px;
+  margin: auto;
+  background: #fff;
+  border: 1px solid var(--ca-line);
+  border-radius: 28px;
+  padding: 40px 34px 32px;
+  box-shadow: 0 30px 60px -30px rgba(28, 31, 74, 0.3);
+  text-align: center;
+  animation: ca-rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.ca-logo {
+  font: 800 1.9rem/1 var(--ca-sans);
+  letter-spacing: -0.02em;
+  color: var(--ca-violet);
+  margin: 0 0 14px;
+}
+.ca-logo span {
+  color: #ff6b5b;
+}
+.ca-card h1 {
+  font: 600 1.6rem/1.2 var(--ca-serif);
+  margin: 0 0 10px;
+  letter-spacing: -0.01em;
+}
+.ca-card > p {
+  color: var(--ca-ink-soft);
+  line-height: 1.55;
+  margin: 0 0 28px;
+}
+
+.ca-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 54px;
+  border: none;
+  border-radius: 999px;
+  padding: 15px 28px;
+  font: 700 1rem/1 var(--ca-sans);
+  color: #fff;
+  cursor: pointer;
+  background: linear-gradient(135deg, var(--ca-violet), #8b5cf6 55%, var(--ca-pink));
+  box-shadow: 0 12px 28px -10px rgba(109, 74, 255, 0.65);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  touch-action: manipulation;
+}
+.ca-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 16px 32px -12px rgba(109, 74, 255, 0.7);
+}
+.ca-btn:focus-visible {
+  outline: 3px solid var(--ca-violet);
+  outline-offset: 3px;
+}
+.ca-btn[disabled] {
+  cursor: wait;
+  opacity: 0.85;
+  transform: none;
+}
+
+.ca-hint {
+  margin: 10px 0 0;
+  font-size: 0.8rem;
+  color: var(--ca-muted);
+}
+.ca-new {
+  margin-top: 26px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: var(--ca-sun-soft);
+  text-align: left;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--ca-ink-soft);
+}
+.ca-new strong {
+  color: var(--ca-ink);
+}
+.ca-error {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  text-align: left;
+  background: #fff1f0;
+  border: 1px solid #ffc9c2;
+  color: #b42318;
+  border-radius: 12px;
+  padding: 11px 14px;
+  font-size: 0.86rem;
+  margin-bottom: 18px;
+}
+.ca-foot {
+  margin-top: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--ca-muted);
+}
+
+@keyframes ca-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .ca-card {
+    padding: 32px 22px 26px;
+  }
+  .ca-btn {
+    padding: 15px 18px;
+    white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ca-card,
+  .ca-btn {
+    animation: none;
+    transition: none;
+  }
+}
