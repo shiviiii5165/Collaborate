@@ -88,7 +88,7 @@
   z-index: 2;
   width: min(390px, 78%);
   margin-right: 2%;
-  margin-bottom: 8px;
+  margin-bottom: -40px;
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -229,10 +229,6 @@
 .ca-steam { animation: ca-steam 2.6s ease-in-out infinite; }
 .ca-plant { transform-origin: 66px 206px; animation: ca-sway 6s ease-in-out infinite; }
 .ca-light { opacity: 0.6; }
-.ca-student { transform-origin: 260px 200px; animation: ca-nod 5s ease-in-out infinite; }
-.ca-hand-l { animation: ca-tap 0.34s ease-in-out infinite alternate; }
-.ca-hand-r { animation: ca-tap 0.34s 0.17s ease-in-out infinite alternate; }
-@keyframes ca-tap { to { transform: translateY(-3px); } }
 
 .ca-quote {
   margin: 28px 0 0;

@@ -143,65 +143,109 @@ function AppWindow() {
   );
 }
 
-const INK = '#1d2030';
-const STUDENT: Look = { seed: 'Arjun', bg: 'transparent' };
-
-/** Student behind a desk, typing on an open laptop. Sketch style to match the avatars. */
+/** Student at a desk working on a laptop. */
 function DeskScene() {
-  const ln = { stroke: INK, strokeWidth: 2.5, strokeLinejoin: 'round' as const, strokeLinecap: 'round' as const };
   return (
     <svg className="ca-scene" viewBox="0 0 520 300" aria-hidden="true">
-      {/* wall shelf + frame */}
-      <path d="M392 64h96" {...ln} strokeWidth={3} />
-      <rect x="400" y="38" width="12" height="26" fill="#ff9fb2" {...ln} />
-      <rect x="414" y="32" width="12" height="32" fill="#b9ecd0" {...ln} />
-      <rect x="428" y="42" width="12" height="22" fill="#c9c1ff" {...ln} />
-      <path d="M452 64c0-14 6-22 14-22s14 8 14 22z" fill="#ffd66b" {...ln} />
+      <path d="M0 286h520" stroke="#e4ded3" strokeWidth="2" />
+      {/* plant */}
+      <g className="ca-plant">
+        <path d="M64 206c-16-28-12-58 2-70 4 24 6 46-2 70z" fill="#6f9a72" />
+        <path d="M68 208c8-30 30-48 46-48-10 22-24 38-46 48z" fill="#5c8a61" />
+        <path d="M62 208c-22-14-36-36-34-52 16 10 30 28 34 52z" fill="#82ac84" />
+      </g>
+      <path d="M44 206h44l-6 78H50z" fill="#c9805f" />
+      <path d="M44 206h44v8H44z" fill="#b56f50" />
 
-      {/* chair back */}
-      <rect x="176" y="40" width="168" height="160" rx="32" fill="#7c6fe0" {...ln} />
+      {/* chair */}
+      <rect x="116" y="108" width="14" height="104" rx="7" fill="#3b3f4c" />
+      <rect x="116" y="198" width="100" height="12" rx="6" fill="#3b3f4c" />
+      <rect x="160" y="210" width="7" height="58" fill="#4a4f5e" />
+      <path d="M130 278l33-10 33 10" stroke="#4a4f5e" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
 
-      {/* the student (illustrated avatar) */}
-      <clipPath id="ca-cut">
-        <rect x="0" y="-20" width="520" height="216" />
-      </clipPath>
-      <g className="ca-student" clipPath="url(#ca-cut)">
-        <image href={avatarUri(STUDENT)} x="145" y="-6" width="230" height="230" />
+      {/* legs (jeans) */}
+      <path d="M170 196h80" stroke="#33415c" strokeWidth="26" strokeLinecap="round" />
+      <path d="M252 200l-2 72" stroke="#33415c" strokeWidth="21" strokeLinecap="round" />
+      <path d="M241 280h30a6 6 0 000-12h-26z" fill="#e8e4dc" />
+      <path d="M240 281h33" stroke="#9b958a" strokeWidth="3" strokeLinecap="round" />
+
+      {/* torso + head, one figure */}
+      <g className="ca-body">
+        <path d="M146 206c-6-34-2-70 20-86 10-7 28-8 38-2 14 8 20 26 20 48l2 40z" fill="#3f6f73" />
+        {/* hood folded behind the neck */}
+        <path d="M160 126c-4-14 6-24 20-24 6 0 10 2 12 6-10 2-20 8-32 18z" fill="#335c60" />
+        {/* sleeve seam + pocket */}
+        <path d="M168 176h40" stroke="#335c60" strokeWidth="2" strokeLinecap="round" />
+        <path d="M188 96h14v22c-4 3-10 3-14 0z" fill="#b97a55" />
+        {/* drawstrings */}
+        <path d="M204 120v16M210 120v13" stroke="#e8e4dc" strokeWidth="2" strokeLinecap="round" />
+        <g className="ca-head">
+          <path d="M180 78c0-15 10-26 24-26 13 0 22 10 22 24 0 6-1 10-3 13l4 6-5 2c0 8-6 12-14 12-14 0-28-12-28-31z" fill="#c68863" />
+          {/* jaw shading */}
+          <path d="M186 96c6 8 14 13 22 14-8 2-18-2-24-10z" fill="#b97a55" />
+          {/* hair with volume */}
+          <path d="M174 82c-6-24 8-42 30-42 16 0 28 10 26 24-6-4-14-4-20 0-5 3-8 9-9 15l-7 4c-7-1-13-1-20-1z" fill="#2a211c" />
+          <path d="M196 46c10-4 22-2 28 6" stroke="#4a3a30" strokeWidth="2.5" fill="none" strokeLinecap="round" />
+          <ellipse cx="195" cy="84" rx="4.5" ry="6.5" fill="#b97a55" />
+          <path d="M194 81q2 3 0 6" stroke="#8c5a3e" strokeWidth="1.4" fill="none" strokeLinecap="round" />
+          {/* eyebrow, eye, nose, mouth */}
+          <path d="M209 68q5-2 10 0" stroke="#2a211c" strokeWidth="2.4" fill="none" strokeLinecap="round" />
+          <g className="ca-eye">
+            <ellipse cx="215" cy="77" rx="2.6" ry="2.8" fill="#fff" />
+            <circle cx="216" cy="77.4" r="1.7" fill="#2a211c" />
+          </g>
+          <path d="M224 79l4 9-4 1" stroke="#8c5a3e" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M215 97q5 2 9-1" stroke="#7a4a35" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+          {/* glasses */}
+          <circle cx="215" cy="77" r="6.5" fill="#ffffff" fillOpacity=".18" stroke="#1d2030" strokeWidth="1.8" />
+          <path d="M208.5 76l-10 2" stroke="#1d2030" strokeWidth="1.8" strokeLinecap="round" />
+        </g>
       </g>
 
       {/* desk */}
-      <rect x="40" y="194" width="440" height="16" rx="4" fill="#f6dcb4" {...ln} />
-      <path d="M70 210v78M450 210v78" {...ln} strokeWidth={3} />
-      <path d="M20 289h480" {...ln} strokeWidth={2} />
+      <rect x="236" y="166" width="270" height="10" rx="2" fill="#c9a27c" />
+      <rect x="236" y="176" width="270" height="4" fill="#b28c67" />
+      <rect x="296" y="180" width="8" height="104" fill="#a88360" />
+      <rect x="484" y="180" width="8" height="104" fill="#a88360" />
 
-      {/* laptop (back of the lid faces us) */}
-      <g className="ca-laptop">
-        <path d="M196 146h128a8 8 0 018 8v38H188v-38a8 8 0 018-8z" fill="#eef0f5" {...ln} />
-        <circle cx="260" cy="170" r="13" fill="#fff" {...ln} />
-        <text x="260" y="176"textAnchor="middle" fontFamily="Plus Jakarta Sans, sans-serif" fontWeight="800" fontSize="16" fill="#4f46e5">C</text>
-        <path d="M168 192h184l-6 6H174z" fill="#d5d9e3" {...ln} />
-      </g>
-
-      {/* hands typing */}
-      <ellipse className="ca-hand-l" cx="180" cy="190" rx="11" ry="7" fill="#f2c9a8" {...ln} />
-      <ellipse className="ca-hand-r" cx="340" cy="190" rx="11" ry="7" fill="#f2c9a8" {...ln} />
+      {/* lamp */}
+      <path d="M470 166v-56l-24-20" stroke="#2f3441" strokeWidth="4" strokeLinecap="round" fill="none" />
+      <path d="M430 78l28 10-12 18z" fill="#2f3441" />
+      <path className="ca-light" d="M440 98L392 166h76z" fill="#fff4cf" />
+      <rect x="458" y="161" width="26" height="6" rx="2" fill="#2f3441" />
 
       {/* mug */}
-      <path d="M100 160h26v28a6 6 0 01-6 6h-14a6 6 0 01-6-6z" fill="#ff9fb2" {...ln} />
-      <path d="M126 168a7 7 0 010 14" fill="none" {...ln} />
-      <path className="ca-steam" d="M108 152c-4-6 4-8 0-14M118 152c-4-6 4-8 0-14" fill="none" {...ln} strokeWidth={2} stroke="#9a97b0" />
+      <rect x="420" y="144" width="18" height="22" rx="3" fill="#f4f1ea" stroke="#d8d1c4" />
+      <path d="M438 150a6 6 0 010 12" stroke="#d8d1c4" strokeWidth="3" fill="none" />
+      <path className="ca-steam" d="M425 138c-4-6 4-8 0-14M433 138c-4-6 4-8 0-14" stroke="#cfc8bb" strokeWidth="2" fill="none" strokeLinecap="round" />
 
-      {/* notebook + pencil */}
-      <path d="M380 186l50-8 6 14-50 4z" fill="#b9ecd0" {...ln} />
-      <path d="M392 176l40-14" {...ln} strokeWidth={4} stroke="#ffd66b" />
-
-      {/* plant */}
-      <g className="ca-plant">
-        <path d="M454 150c-10-18-6-36 6-44 4 16 4 30-6 44z" fill="#6fcf97" {...ln} />
-        <path d="M458 152c6-18 20-28 30-26-6 14-16 22-30 26z" fill="#9be3b9" {...ln} />
-        <path d="M452 152c-14-6-24-18-24-30 12 4 20 16 24 30z" fill="#9be3b9" {...ln} />
+      {/* laptop */}
+      <g className="ca-laptop">
+        {/* lid, turned toward us so the screen is visible */}
+        <path d="M318 162l12-74a4 4 0 014-3h66a3 3 0 013 4l-14 73z" fill="#2f3441" />
+        <path d="M325 156l10-63h60l-12 63z" fill="#ffffff" />
+        {/* tiny Collaborate UI on screen */}
+        <path d="M336 99h52l-1 6h-52z" fill="#4f46e5" />
+        <circle cx="339" cy="116" r="4.5" fill="#c0aede" />
+        <path d="M346 114h20M346 119h13" stroke="#c9ccd6" strokeWidth="2.4" strokeLinecap="round" />
+        <path className="ca-scr-btn" d="M370 112h12l-1 7h-12z" fill="#4f46e5" />
+        <circle cx="336" cy="133" r="4.5" fill="#ffd5dc" />
+        <path d="M343 131h20M343 136h13" stroke="#c9ccd6" strokeWidth="2.4" strokeLinecap="round" />
+        <path d="M367 129h12l-1 7h-12z" fill="#e9e5ff" />
+        <circle cx="333" cy="149" r="4" fill="#b6e3f4" />
+        <path d="M340 147h18" stroke="#c9ccd6" strokeWidth="2.4" strokeLinecap="round" />
+        {/* base + keyboard */}
+        <path d="M272 160h120l6 6H266z" fill="#c4c8d2" />
+        <path d="M266 166h132v3H266z" fill="#9ea3b0" />
       </g>
-      <path d="M440 152h34l-4 42h-26z" fill="#ff9f7a" {...ln} />
+
+      {/* arm, typing */}
+      <g className="ca-arm">
+        <path d="M194 132c10 14 24 24 38 26l52 0" stroke="#3f6f73" strokeWidth="15" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        <path d="M278 157h4" stroke="#335c60" strokeWidth="15" strokeLinecap="round" />
+        <path d="M284 156h12" stroke="#c68863" strokeWidth="10" strokeLinecap="round" />
+        <path d="M296 153l4 1M297 157l4 0" stroke="#b97a55" strokeWidth="1.6" strokeLinecap="round" />
+      </g>
     </svg>
   );
 }
