@@ -2,6 +2,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, ArrowRight, Check, ShieldCheck, Sparkles } from 'lucide-react';
+import { createAvatar } from '@dicebear/core';
+import { notionists } from '@dicebear/collection';
 import './signin.css';
 
 type Props = {
@@ -13,46 +15,32 @@ type Props = {
   linkSlot?: React.ReactNode;
 };
 
-type Look = { bg: string; skin: string; hair: string; style: 'short' | 'long' | 'bun' | 'curly' | 'wave'; shirt: string };
+type Look = { seed: string; bg: string };
 
-/** Flat illustrated portrait. Purely decorative. */
-function Face({ look, size = 64, id }: { look: Look; size?: number; id: string }) {
-  const { bg, skin, hair, style, shirt } = look;
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
-      <clipPath id={`f-${id}`}>
-        <circle cx="32" cy="32" r="32" />
-      </clipPath>
-      <circle cx="32" cy="32" r="32" fill={bg} />
-      <g clipPath={`url(#f-${id})`}>
-        {style === 'long' && <path d="M15 30c0-12 8-19 17-19s17 7 17 19v22H15z" fill={hair} />}
-        <path d="M10 64c0-12 10-19 22-19s22 7 22 19z" fill={shirt} />
-        <rect x="27" y="38" width="10" height="9" rx="4" fill={skin} />
-        <ellipse cx="32" cy="29" rx="11" ry="12.5" fill={skin} />
-        {style === 'short' && <path d="M20.5 27c0-9 5-14 11.5-14s12 4 11.5 13c-3-5-8-6-13-6-4 0-7 2-10 7z" fill={hair} />}
-        {style === 'long' && <path d="M20 28c0-9 5-15 12-15s12 6 12 15c-5-1-10-5-12-9-2 4-7 8-12 9z" fill={hair} />}
-        {style === 'bun' && (
-          <>
-            <circle cx="32" cy="12" r="6" fill={hair} />
-            <path d="M20.5 28c0-9 5-14 11.5-14s11.5 5 11.5 14c-4-4-8-6-11.5-6s-7.5 2-11.5 6z" fill={hair} />
-          </>
-        )}
-        {style === 'curly' && (
-          <g fill={hair}>
-            <circle cx="22" cy="21" r="5" /><circle cx="28" cy="16" r="5.5" /><circle cx="35" cy="15.5" r="5.5" />
-            <circle cx="41" cy="20" r="5" /><circle cx="43" cy="26" r="3.5" /><circle cx="21" cy="26" r="3.5" />
-          </g>
-        )}
-        {style === 'wave' && <path d="M20.5 26c1-8 6-12 12-12 7 0 11 5 11 11-4-1-6-5-7-7-3 4-9 7-16 8z" fill={hair} />}
-        <circle cx="27.5" cy="30" r="1.4" fill="#2b2240" />
-        <circle cx="36.5" cy="30" r="1.4" fill="#2b2240" />
-        <path d="M28.5 35.5q3.5 3 7 0" stroke="#2b2240" strokeWidth="1.5" fill="none" strokeLinecap="round" />
-        <circle cx="25" cy="34" r="2" fill="#ff8fa3" opacity=".45" />
-        <circle cx="39" cy="34" r="2" fill="#ff8fa3" opacity=".45" />
-      </g>
-    </svg>
-  );
+const avatarCache = new Map<string, string>();
+function avatarUri({ seed, bg }: Look) {
+  const key = seed + bg;
+  let uri = avatarCache.get(key);
+  if (!uri) {
+    uri = createAvatar(notionists, { seed, backgroundColor: [bg] }).toDataUri();
+    avatarCache.set(key, uri);
+  }
+  return uri;
 }
+
+/** Hand-drawn illustrated avatar (DiceBear Notionists, generated locally). Decorative. */
+function Face({ look, size = 64 }: { look: Look; size?: number; id?: string }) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img className="ca-av" src={avatarUri(look)} width={size} height={size} alt="" aria-hidden="true" />;
+}
+
+const CROWD: Look[] = [
+  { seed: 'Ananya', bg: 'c0aede' },
+  { seed: 'Riya', bg: 'ffd5dc' },
+  { seed: 'Leela', bg: 'b6e3f4' },
+  { seed: 'Zoya', bg: 'ffdfbf' },
+  { seed: 'Arjun', bg: 'd1f4d9' },
+];
 
 const PEOPLE: { name: string; role: string; why: string; msg: string; look: Look }[] = [
   {
@@ -60,21 +48,21 @@ const PEOPLE: { name: string; role: string; why: string; msg: string; look: Look
     role: 'LLM Apps · Bengaluru',
     why: 'Can help with your goal: RAG',
     msg: 'Hi! Happy to pair on your RAG demo this weekend?',
-    look: { bg: '#e6e4f2', skin: '#e8b996', hair: '#2e2420', style: 'long', shirt: '#5a5fc4' },
+    look: CROWD[0],
   },
   {
     name: 'Kabir Shah',
     role: 'Backend · Pune',
     why: 'Complements your skills: APIs',
     msg: 'Saw your project. I can build the API side.',
-    look: { bg: '#e1ece5', skin: '#b97a55', hair: '#22202b', style: 'short', shirt: '#3f7d5c' },
+    look: CROWD[1],
   },
   {
     name: 'Meera Iyer',
     role: 'Product Design · Chennai',
     why: '3 mutual connections',
     msg: 'Love the idea! Want me to sketch the UI?',
-    look: { bg: '#f2e9da', skin: '#f0cdb0', hair: '#7a3f22', style: 'bun', shirt: '#c47a45' },
+    look: CROWD[2],
   },
 ];
 
@@ -229,6 +217,18 @@ function DeskScene() {
 function Showcase() {
   return (
     <section className="ca-show" aria-hidden="true">
+      <span className="ca-shape ca-s1" />
+      <span className="ca-shape ca-s2" />
+      <span className="ca-shape ca-s3" />
+      <span className="ca-dotgrid" />
+      <div className="ca-skill">
+        <small>Why you match</small>
+        <div className="ca-tags">
+          <span className="t-v">RAG ✓ verified</span>
+          <span className="t-g">LangChain</span>
+          <span className="t-y">Same goal</span>
+        </div>
+      </div>
       <div className="ca-stage">
         <AppWindow />
         <DeskScene />
@@ -250,9 +250,10 @@ export function SignIn({ error, redirecting, ssoAvailable, onContinue, linkSlot 
             Collaborate<span>.</span>
           </div>
           <div className="ca-faces" aria-hidden="true">
-            {PEOPLE.map((p, i) => (
-              <Face key={p.name} look={p.look} size={36} id={`s${i}`} />
+            {CROWD.map((l) => (
+              <Face key={l.seed} look={l} size={44} />
             ))}
+            <span className="ca-faces-txt">Builders, mentors<br />and co-founders</span>
           </div>
           <h1>
             Great work begins with the <em>right people.</em>
