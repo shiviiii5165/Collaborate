@@ -529,6 +529,12 @@ await test('NODE_ENV=production: harness stays OFF even if COLLABORATE_ENABLE_FI
     );
     const sim = await app.inject({ method: 'POST', url: '/api/auth/tathastu/callback', payload: { claimsOverride: { sub: 'a', email: 'b@c.d' } } });
     assert.strictEqual(sim.statusCode, 404);
+    // Production is AI Tathastu-only: email/password register and login are closed.
+    for (const url of ['/api/auth/login', '/api/auth/register']) {
+      const r = await app.inject({ method: 'POST', url, payload: { email: `p_${runId}@x.test`, password: 'Whatever123!', fullName: 'P' } });
+      assert.strictEqual(r.statusCode, 410, `${url} must be closed in production`);
+      assert.ok(!cookieValue(r, 'collaborate_session'), `${url} must not issue a session`);
+    }
   } finally {
     process.env.NODE_ENV = prev;
     if (prev === undefined) delete process.env.NODE_ENV;
@@ -553,12 +559,16 @@ await test('Direct local email/password login still works', async () => {
   assert.ok(cookieValue(login, 'collaborate_session'));
 });
 
-await test('[source check] Unauthenticated login page renders "Continue with AI Tathastu" wired to /start', async () => {
+await test('[source check] Signed-out screen is AI Tathastu-only and wired to /start', async () => {
   const src = readFileSync(new URL('../src/app/page.tsx', import.meta.url), 'utf8');
+  const signIn = readFileSync(new URL('../src/components/auth/SignIn.tsx', import.meta.url), 'utf8');
   const unauthStart = src.indexOf("authState === 'UNAUTHENTICATED' || !currentUser");
   const appShell = src.indexOf('className="app-shell"');
-  const button = src.indexOf('Continue with AI Tathastu', unauthStart);
-  assert.ok(unauthStart > 0 && button > unauthStart && button < appShell, 'button must be inside the unauthenticated portal');
+  const rendered = src.indexOf('<SignIn', unauthStart);
+  assert.ok(unauthStart > 0 && rendered > unauthStart && rendered < appShell, 'SignIn must render for signed-out visitors');
+  assert.ok(signIn.includes('Continue with AI Tathastu'));
+  assert.ok(!/type="password"|type="email"|\/api\/auth\/(login|register)/.test(signIn), 'no email/password form on the sign-in screen');
+  assert.ok(!/\/api\/auth\/(login|register)/.test(src), 'page must not call email login/register');
   assert.ok(src.includes("window.location.assign('/api/auth/tathastu/start')"));
   assert.ok(src.includes('getSsoErrorMessage(authError)'), 'auth_error must be mapped to a safe message');
 });

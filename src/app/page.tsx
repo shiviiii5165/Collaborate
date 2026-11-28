@@ -312,6 +312,17 @@ export default function CollaborateApp() {
     const params = new URLSearchParams(window.location.search);
     const authError = params.get('auth_error');
     const authSuccess = params.get('auth_success');
+    // An expired/missing sign-in attempt (slow sign-up, another tab, a reloaded callback)
+    // is retried automatically once per 2 minutes, so the user is not stuck on an error.
+    if (authError === 'flow_expired') {
+      const last = Number(sessionStorage.getItem('collaborate.ssoRetry') || 0);
+      if (Date.now() - last > 120_000) {
+        sessionStorage.setItem('collaborate.ssoRetry', String(Date.now()));
+        setSsoRedirecting(true);
+        window.location.replace('/api/auth/tathastu/start');
+        return;
+      }
+    }
     if (authError) {
       if (authError === 'account_link_required') {
         setLinkRequired(true);

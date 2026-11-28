@@ -304,7 +304,17 @@ export function buildServer(): FastifyInstance {
   // ============================================================================
   // AUTHENTICATION
   // ============================================================================
+  // Sign-in is AI Tathastu only. Email/password register and login are closed so they
+  // cannot be used as a side door (credential stuffing, fake accounts). Existing
+  // password accounts are reached through AI Tathastu + /api/auth/tathastu/link.
+  // Closed whenever NODE_ENV=production (Render); local test suites still use them
+  // to create fixture accounts.
+  const passwordAuthClosed = () => process.env.NODE_ENV === 'production';
+
   fastify.post('/api/auth/register', async (req: FastifyRequest<{ Body: Record<string, any> }>, reply) => {
+    if (passwordAuthClosed()) {
+      return reply.status(410).send({ error: 'SIGN_IN_WITH_AI_TATHASTU', startUrl: '/api/auth/tathastu/start' });
+    }
     const { email, password, fullName, isUnder18 } = req.body || {};
     if (!email || !password || !fullName) {
       return reply.status(400).send({ error: 'Missing required registration fields' });
@@ -327,6 +337,9 @@ export function buildServer(): FastifyInstance {
   });
 
   fastify.post('/api/auth/login', async (req: FastifyRequest<{ Body: Record<string, any> }>, reply) => {
+    if (passwordAuthClosed()) {
+      return reply.status(410).send({ error: 'SIGN_IN_WITH_AI_TATHASTU', startUrl: '/api/auth/tathastu/start' });
+    }
     const { email, password } = req.body || {};
     if (!email || !password) {
       return reply.status(400).send({ error: 'Missing email or password' });
