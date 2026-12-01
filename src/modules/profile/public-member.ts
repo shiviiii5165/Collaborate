@@ -231,7 +231,8 @@ export function toPublicMember(raw: MemberProfile, ctx: ViewerContext = {}) {
 /** The member's own record. Strips raw/internal bookkeeping only; the member may see their own data. */
 export function toSelfMember(raw: MemberProfile) {
   const m = withOwnership(raw);
-  const { tathastuProfile: _legacy, localProfile: _local, importedIdentity: _fills, unlinkedTathastuSubjects: _gone, sessionVersion: _sv, ...rest } = m;
+  // publicProfileModeration holds reviewer ids and notes: the owner gets only hidden/not hidden, via /api/me/public-profile.
+  const { tathastuProfile: _legacy, localProfile: _local, importedIdentity: _fills, unlinkedTathastuSubjects: _gone, sessionVersion: _sv, publicProfileModeration: _mod, ...rest } = m;
   return {
     ...rest,
     recentActivity: freshActivity(m.recentActivity),
@@ -259,6 +260,8 @@ export function isOrphanedAutomaticProfile(m: Pick<MemberProfile, 'autoProvision
 /** Member-to-member visibility gate shared by discovery, recommendations and saved lists. */
 export function isVisibleInDiscovery(candidate: MemberProfile, viewer: MemberProfile | null, isConnected: boolean): boolean {
   if (candidate.deactivated || candidate.isRestricted || candidate.role === 'admin') return false;
+  // The member's one Public/Private switch, and admin moderation of a reported profile.
+  if (candidate.careerProfilePublic === false || candidate.publicProfileModeration?.hidden) return false;
   // A synthetic account is hidden from everyone except other synthetic accounts (test runs).
   if (isSyntheticAccount(candidate) && !(viewer && isSyntheticAccount(viewer))) return false;
   // Open profiles: every member is discoverable (src/lib/db applyOpenProfilePolicy). Stored discoverable/visibility

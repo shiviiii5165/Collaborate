@@ -10,6 +10,7 @@ import {
   VerificationAuditLog,
   AbuseReport,
   ProfileViewLedgerEntry,
+  PublicProfileViewDay,
 } from '@/lib/types';
 import { assertDatabaseAvailable, isNeonConfigured, getNeonPool } from './neon';
 import { applyDocument, docKey, emptyDocumentState, ensureSocialState, enumerateDocuments, splitKey, type DocKey } from './documents';
@@ -62,18 +63,42 @@ export interface AppNotification {
 }
 
 /**
- * Open profiles (owner decision 2026-11-21: Collaborate works like a professional network). Every member's profile is
- * public and discoverable; there is no private or hidden setting. The only exceptions are accounts that are
- * deactivated (deleted) or restricted by moderation, which stay hidden, and under-18 accounts, which keep their
- * safeguarding defaults (private, not discoverable to adults). Contact details keep their own setting, and blocks
- * still apply in the visibility gates. Applied on every save, so no code path can make a profile private again.
+ * Public career profiles (owner decisions 2026-11-21 and 2026-12-02: Collaborate works like a professional network).
+ * Every member's profile is public and discoverable by default, with a shareable link (/p/<publicHandle>). The member
+ * has exactly one switch, Public/Private (careerProfilePublic). Exceptions that always stay hidden: deactivated
+ * (deleted) or moderation-restricted accounts, and under-18 accounts, which keep their safeguarding defaults.
+ * Contact details keep their own setting, and blocks still apply. Applied on every save, so the stored
+ * visibility always matches the member's one switch and no other code path can change it.
  */
 export function applyOpenProfilePolicy(member: MemberProfile): MemberProfile {
+  if (!member.publicHandle) member.publicHandle = newPublicHandle(member.fullName);
   if (member.deactivated || member.isRestricted || member.isUnder18) return member;
-  member.discoverable = true;
-  member.profileVisibility = 'public';
+  const isPublic = member.careerProfilePublic !== false;
+  member.discoverable = isPublic;
+  member.profileVisibility = isPublic ? 'public' : 'private';
   return member;
 }
+
+/**
+ * "asha-rao-7f3k9q2m": a readable slug of the display name plus 8 random base-36 characters. Never derived from the
+ * internal id or email, so a link reveals neither; the random part makes handles unguessable and unique.
+ */
+export function newPublicHandle(fullName: string | undefined): string {
+  const slug = (fullName || 'member')
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'member';
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = crypto.randomBytes(8);
+  let suffix = '';
+  for (const b of bytes) suffix += alphabet[b % alphabet.length];
+  return `${slug}-${suffix}`;
+}
+
+export const PUBLIC_HANDLE_PATTERN = /^[a-z0-9-]{1,40}-[a-z0-9]{8}$/;
 
 interface DatabaseState {
   members: Record<string, MemberProfile>;
@@ -99,6 +124,7 @@ interface DatabaseState {
   postViews?: Record<string, any>;
   moderationAudit?: Record<string, any>;
   mediaObjects?: Record<string, any>;
+  publicProfileViewDays?: Record<string, PublicProfileViewDay>;
   webhookEvents?: Record<
     string,
     {
@@ -1305,6 +1331,60 @@ export class DurableCollaborateDatabase {
     }
 
     return { allowed: true, remaining: Math.max(0, 3 - uniqueTargets.size), alreadyViewedToday: false };
+  }
+
+  // --- Public career profiles (/p/<handle>) ---
+  public getMemberByPublicHandle(handle: string): MemberProfile | null {
+    if (typeof handle !== 'string' || !PUBLIC_HANDLE_PATTERN.test(handle)) return null;
+    for (const m of Object.values(this.state.members)) if (m.publicHandle === handle) return m;
+    return null;
+  }
+
+  /**
+   * Counts one view of `ownerId`'s public profile. A viewer's identity is stored only when they are signed in AND
+   * chose to be identified (identifyWhenViewing); every other view is an anonymous count. Owners viewing their own
+   * profile are not counted. One document per (owner, Kolkata day), never the member document.
+   */
+  public recordPublicProfileView(ownerId: string, viewer: MemberProfile | null): void {
+    if (viewer && viewer.id === ownerId) return;
+    const dateKey = getKolkataDateKey();
+    const id = `${ownerId}|${dateKey}`;
+    const days = (this.state.publicProfileViewDays ??= {});
+    const day: PublicProfileViewDay = days[id] ? structuredClone(days[id]) : { ownerId, dateKey, anonymous: 0, identified: [] };
+    const at = new Date().toISOString();
+    if (viewer && viewer.identifyWhenViewing === true) {
+      const seen = day.identified.find((v) => v.memberId === viewer.id);
+      if (seen) seen.at = at;
+      else if (day.identified.length < 500) day.identified.push({ memberId: viewer.id, at });
+      else day.anonymous++; // a single day's identified list is capped; further views still count
+    } else {
+      day.anonymous++;
+    }
+    days[id] = day;
+    this.persistToDisk();
+  }
+
+  /** The owner's public-profile views over the last `days` Kolkata days (identified viewers newest first). */
+  public getPublicProfileViewStats(ownerId: string, days = 90) {
+    const since = new Date(Date.now() - days * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    let anonymous = 0;
+    const daily: Record<string, number> = {};
+    const identified = new Map<string, string>();
+    for (const d of Object.values(this.state.publicProfileViewDays ?? {}) as PublicProfileViewDay[]) {
+      if (d.ownerId !== ownerId || d.dateKey < since) continue;
+      anonymous += d.anonymous;
+      daily[d.dateKey] = d.anonymous + d.identified.length;
+      for (const v of d.identified) if ((identified.get(v.memberId) ?? '') < v.at) identified.set(v.memberId, v.at);
+    }
+    const identifiedViews = Object.values(daily).reduce((a, b) => a + b, 0) - anonymous;
+    return {
+      total: anonymous + identifiedViews,
+      anonymous,
+      identifiedViews,
+      viewers: [...identified.entries()].sort((a, b) => b[1].localeCompare(a[1])).map(([memberId, at]) => ({ memberId, at })),
+      daily,
+      windowDays: days,
+    };
   }
 
   // --- Connections ---

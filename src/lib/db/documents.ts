@@ -43,6 +43,9 @@ export const COLLECTIONS = [
   'moderation_audit',
   // Media uploaded to R2: one document per object (metadata, owner, lifecycle). Bytes live in R2.
   'media_object',
+  // Public career profile views: one document per (owner, Kolkata day), separate from the member
+  // document so an anonymous view never conflicts with the owner's own profile edits.
+  'public_profile_view_day',
 ] as const;
 export type Collection = (typeof COLLECTIONS)[number];
 
@@ -77,9 +80,10 @@ export interface DocumentState {
   postViews?: Record<string, any>;
   moderationAudit?: Record<string, any>;
   mediaObjects?: Record<string, any>;
+  publicProfileViewDays?: Record<string, any>;
 }
 
-/** Social collections: each is a plain id -> document record on the state. */
+/** Plain id -> document collections (the social feed, media, and public-profile view days). */
 export const SOCIAL_COLLECTIONS = {
   post: 'posts',
   post_comment: 'postComments',
@@ -90,6 +94,7 @@ export const SOCIAL_COLLECTIONS = {
   post_view: 'postViews',
   moderation_audit: 'moderationAudit',
   media_object: 'mediaObjects',
+  public_profile_view_day: 'publicProfileViewDays',
 } as const satisfies Partial<Record<Collection, keyof DocumentState>>;
 
 export function ensureSocialState(state: DocumentState): void {
@@ -121,6 +126,7 @@ export function emptyDocumentState(): DocumentState {
     postViews: {},
     moderationAudit: {},
     mediaObjects: {},
+    publicProfileViewDays: {},
   };
 }
 

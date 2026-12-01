@@ -73,6 +73,33 @@ const GoalsSchema = z.object({
   // Additive (2026-11): when the career intelligence engine last assessed the member; null = unknown.
   assessedAt: nullableStr,
   collaborationIntents: z.array(z.string()).max(20).optional().default([]),
+  // Additive (2026-12): skills vs the target role's JD-derived market profile, and the roadmap built from it.
+  market: z
+    .lazy(() => MarketSchema)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? null),
+});
+
+const short = (n: number) => z.string().max(n);
+const evidenceLevel = z.enum(['verified', 'demonstrated', 'claimed', 'inferred']).nullable().optional().transform((v) => v ?? null);
+const fraction = z.object({ count: z.number().int().nonnegative(), of: z.number().int().nonnegative() });
+const MarketSchema = z.object({
+  roleLabel: short(120),
+  profileVersion: short(40),
+  basis: short(600),
+  dataQuality: z.enum(['normal', 'moderate', 'low']).nullable().optional().transform((v) => v ?? null),
+  readiness: z.object({ present: fraction, demonstrated: fraction }).nullable().optional().transform((v) => v ?? null),
+  mustHave: z.array(z.object({ skill: short(80), share: short(60), have: z.boolean(), evidence: evidenceLevel })).max(25).optional().default([]),
+  missing: z.array(z.object({ skill: short(80), share: short(60) })).max(25).optional().default([]),
+  roadmap: z
+    .object({
+      steps: z.array(z.object({ stage: z.enum(['foundations', 'core', 'tools']), skill: short(80), why: short(300), share: short(60) })).max(20),
+      projects: z.array(z.object({ title: short(160), why: short(400), uses: z.array(short(80)).max(12) })).max(6),
+    })
+    .nullable()
+    .optional()
+    .transform((v) => v ?? null),
 });
 
 const count = z.number().int().nonnegative().nullable().optional().transform((v) => v ?? null);

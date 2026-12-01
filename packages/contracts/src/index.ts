@@ -89,6 +89,49 @@ export interface ImportedGoals {
   /** When AI Tathastu's career intelligence engine last assessed the member; absent on older rows. */
   assessedAt?: string | null;
   collaborationIntents: string[];
+  /**
+   * Additive (2026-12): the member's skills against the target role's JD-derived market profile and the
+   * roadmap AI Tathastu built from it. Shares are JD-level percentages ("92%"); their denominator is in `basis`
+   * (e.g. "3,288 deduplicated JDs from 1,925 companies") and must be shown with them.
+   * null/absent = not computed for this member or sent by an older AI Tathastu.
+   */
+  market?: ImportedMarketAlignment | null;
+}
+
+export interface ImportedMarketSkill {
+  skill: string;
+  /** Share of the role's own JDs naming the skill, as AI Tathastu formats it ("92%"); see ImportedMarketAlignment.basis. */
+  share: string;
+  have: boolean;
+  /** Strongest evidence AI Tathastu holds; null when the skill is missing. Presence is not proficiency. */
+  evidence: 'verified' | 'demonstrated' | 'claimed' | 'inferred' | null;
+}
+
+export interface ImportedMarketAlignment {
+  roleLabel: string;
+  profileVersion: string;
+  /** How the market profile was built (sample, sources, date range), verbatim from AI Tathastu. */
+  basis: string;
+  dataQuality: 'normal' | 'moderate' | 'low' | null;
+  readiness: { present: { count: number; of: number }; demonstrated: { count: number; of: number } } | null;
+  mustHave: ImportedMarketSkill[];
+  missing: { skill: string; share: string }[];
+  roadmap: {
+    steps: { stage: 'foundations' | 'core' | 'tools'; skill: string; why: string; share: string }[];
+    projects: { title: string; why: string; uses: string[] }[];
+  } | null;
+}
+
+/**
+ * One owner's public-profile views on one Kolkata day (document `public_profile_view_day`, id "<ownerId>|<dateKey>").
+ * Viewer identity is stored only for signed-in viewers who chose to be identified; everyone else is a count.
+ */
+export interface PublicProfileViewDay {
+  ownerId: string;
+  dateKey: string;
+  anonymous: number;
+  /** Identified views, at most one per viewer per day (repeat visits that day update `at`). */
+  identified: { memberId: string; at: string }[];
 }
 
 /** Problem-solving stats from a coding platform's public profile (via AI Tathastu). Null = not returned. */
@@ -288,6 +331,23 @@ export interface MemberProfile {
   autoProvisioned?: boolean;
   /** AI Tathastu subjects this member disconnected; automatic re-creation is refused for them. */
   unlinkedTathastuSubjects?: string[];
+  /**
+   * Public career profile (owner decision 2026-12-02). Every student has one at /p/<publicHandle>, readable by
+   * anyone with the link and no sign-in. `careerProfilePublic` false = the owner switched it to Private;
+   * absent or true = public. The handle is random and never derived from the internal id or email.
+   */
+  publicHandle?: string;
+  careerProfilePublic?: boolean;
+  /** When this member views other public profiles while signed in, the owners may see their name. Default off. */
+  identifyWhenViewing?: boolean;
+  /**
+   * Admin moderation of the public profile (reported profiles). `hidden` takes it off /p/<handle> and discovery for
+   * everyone but the owner and admins; the member cannot change it. `history` is the append-only audit (newest last).
+   */
+  publicProfileModeration?: {
+    hidden: boolean;
+    history: { action: 'hide' | 'unhide'; by: string; at: string; note: string | null; closedReports: string[] }[];
+  };
   /** Collaborate-owned recommendation controls. */
   recommendationPreferences?: {
     /** Never show me in other members' recommendations (search/discovery follow `discoverable`). */

@@ -111,6 +111,8 @@ export default function CollaborateApp() {
     if (postId && /^[A-Za-z0-9_-]{1,80}$/.test(postId)) {
       setOpenPostId(postId);
       setCurrentTab('post');
+    } else if (params.get('view') === 'settings') {
+      setCurrentTab('settings'); // the public profile page links here for its Public/Private switch
     }
   }, []);
 

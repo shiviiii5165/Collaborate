@@ -183,6 +183,7 @@ export function normalizeProjection(p: ProfessionalProjectionV1, now = new Date(
             assessed: p.goals.assessed,
             assessedAt: p.goals.assessedAt && !Number.isNaN(Date.parse(p.goals.assessedAt)) ? new Date(p.goals.assessedAt).toISOString() : null,
             collaborationIntents: p.goals.collaborationIntents.slice(0, 10),
+            market: p.goals.market ?? null,
           }
         : null,
     erisReadiness:

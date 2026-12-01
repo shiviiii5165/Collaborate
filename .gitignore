@@ -33,3 +33,7 @@ next-env.d.ts
 # Backups and temporary files
 data/backups/
 *.tmp
+
+# Playwright browser tests
+/test-results/
+/playwright-report/

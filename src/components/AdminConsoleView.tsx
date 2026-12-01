@@ -12,10 +12,11 @@ import {
   Flag,
 } from 'lucide-react';
 import { ModerationReports } from './feed/ModerationReports';
+import { PublicProfileModeration } from './PublicProfileModeration';
 import { VerificationRequest, VerificationAuditLog } from '@/lib/types';
 
 export const AdminConsoleView: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'requests' | 'audit' | 'plans' | 'reports'>('requests');
+  const [activeTab, setActiveTab] = useState<'requests' | 'audit' | 'plans' | 'reports' | 'profiles'>('requests');
   const [requests, setRequests] = useState<VerificationRequest[]>([]);
   const [auditLogs, setAuditLogs] = useState<VerificationAuditLog[]>([]);
   const [reviewerNotes, setReviewerNotes] = useState<Record<string, string>>({});
@@ -135,6 +136,18 @@ export const AdminConsoleView: React.FC = () => {
           >
             <Flag size={16} />
             <span>Content Reports</span>
+          </button>
+
+          <button
+            className={`btn-secondary ${activeTab === 'profiles' ? 'active' : ''}`}
+            style={{
+              background: activeTab === 'profiles' ? '#4F46E5' : '#FFF',
+              color: activeTab === 'profiles' ? '#FFF' : '#334155',
+            }}
+            onClick={() => setActiveTab('profiles')}
+          >
+            <Flag size={16} />
+            <span>Reported Profiles</span>
           </button>
         </div>
       </div>
@@ -257,6 +270,9 @@ export const AdminConsoleView: React.FC = () => {
 
       {/* Content Reports (moderation) Tab */}
       {activeTab === 'reports' && <ModerationReports />}
+
+      {/* Reported public career profiles (owner decision 2026-12-02) */}
+      {activeTab === 'profiles' && <PublicProfileModeration />}
 
       {/* Immutable Audit Log Tab */}
       {activeTab === 'audit' && (

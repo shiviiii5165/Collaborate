@@ -19,6 +19,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { MemberProfile } from '@/lib/types';
+import { PublicProfileSettings } from '@/components/PublicProfileSettings';
 
 interface SettingsViewProps {
   currentUser: MemberProfile;
@@ -435,21 +436,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* Open profiles: no private or hidden setting (owner decision 2026-11-21). */}
-            <div
-              style={{
-                padding: '16px',
-                background: '#F8FAFC',
-                borderRadius: 10,
-                border: '1px solid #E2E8F0',
-              }}
-            >
-              <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#0F172A' }}>Your profile is public</div>
-              <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: 2 }}>
-                Like a professional network, every Collaborate profile can be found in Discover People and recommendations.
-                Your email and contact details follow the setting below, and you can block anyone at any time.
-              </div>
-            </div>
+            {/* Public career profile: one Public/Private switch, share link and view statistics (owner decision 2026-12-02). */}
+            <PublicProfileSettings />
 
             {/* Contact Visibility */}
             <div

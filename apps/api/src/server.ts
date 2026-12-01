@@ -14,6 +14,7 @@ import { durableDb, getKolkataDateKey, isPremiumActive, ConcurrentModificationEr
 import { toPublicMember, toSelfMember, isVisibleInDiscovery, isOrphanedAutomaticProfile } from '@/modules/profile/public-member';
 import { applyLocalProfileEdit, releaseIdentityFills } from '@/modules/profile/ownership';
 import { ProfileEditError, sanitizeProfileUpdates } from '@/modules/profile/profile-edit';
+import { PUBLIC_PROFILE_NOTICE, publicProfileBlock, toPublicCareerProfile } from '@/modules/profile/public-career-profile';
 import { isNeonConfigured } from '@/lib/db/neon';
 import { IdentityService } from '@/modules/identity/service';
 import { TathastuSsoService } from '@/modules/identity/tathastu-sso';
@@ -396,6 +397,8 @@ export function buildServer(): FastifyInstance {
         req.user?.role !== 'admin' &&
         viewerId !== id &&
         (member.isRestricted ||
+          member.careerProfilePublic === false ||
+          member.publicProfileModeration?.hidden ||
           isOrphanedAutomaticProfile(member) ||
           (member.isUnder18 && !(viewerId && isVisibleInDiscovery(member, durableDb.getMemberById(viewerId), false))));
       if (!viewerId && hiddenFromViewer) {
@@ -485,7 +488,154 @@ export function buildServer(): FastifyInstance {
     'recommendationPreferences',
     'autoProvisioned', 'unlinkedTathastuSubjects', 'tathastuLastSyncError',
     'privacyChoiceMade', 'discoverySetByTathastu',
+    // Public career profile: changed only through /api/me/public-profile (owner) and /api/admin/public-profiles (admin).
+    'publicHandle', 'careerProfilePublic', 'identifyWhenViewing', 'publicProfileModeration',
   ];
+
+  // ============================================================================
+  // PUBLIC CAREER PROFILES (/p/<handle>), owner decision 2026-12-02. Read-only for everyone with the link, no sign-in.
+  // The response is the allow-listed toPublicCareerProfile shape: never the internal id, email, phone, tokens,
+  // contact links, private repositories or resume content. A private, hidden or unavailable profile is a plain 404,
+  // so a visitor cannot tell "private" from "does not exist".
+  // ============================================================================
+  const publicProfileReadsPerIp = new AttemptLimiter(120, 60_000);
+  const publicProfileReports = new AttemptLimiter(10, 24 * 60 * 60_000);
+
+  fastify.get('/api/public/profiles/:handle', async (req: FastifyRequest<{ Params: { handle: string } }>, reply) => {
+    await optionalAuth(req);
+    const limited = publicProfileReadsPerIp.hit(`ip:${req.ip}`);
+    if (!limited.allowed) {
+      reply.header('Retry-After', String(limited.retryAfter));
+      return reply.status(429).send({ error: 'RATE_LIMITED', message: 'Too many profile views from this address. Please wait a moment.' });
+    }
+    reply.header('Cache-Control', 'private, no-store');
+    const member = durableDb.getMemberByPublicHandle(req.params.handle);
+    const viewer = req.user ? durableDb.getMemberById(req.user.userId) : null;
+    const viewerRole = req.user?.role === 'admin' && viewer?.role === 'admin' ? 'admin' : 'member';
+    if (!member || publicProfileBlock(member, viewer ? { id: viewer.id, role: viewerRole } : null)) {
+      return reply.status(404).send({ error: 'NOT_FOUND', message: 'This profile does not exist or is not public.' });
+    }
+    if (viewer && durableDb.isBlocked(viewer.id, member.id)) {
+      return reply.status(404).send({ error: 'NOT_FOUND', message: 'This profile does not exist or is not public.' });
+    }
+    const isOwner = viewer?.id === member.id;
+    if (!isOwner && viewerRole !== 'admin') durableDb.recordPublicProfileView(member.id, viewer);
+    return reply.send({
+      profile: toPublicCareerProfile(member),
+      viewer: { signedIn: Boolean(viewer), isOwner, canReport: Boolean(viewer) && !isOwner },
+      ...(isOwner
+        ? { owner: { isPublic: member.careerProfilePublic !== false, hiddenByModeration: Boolean(member.publicProfileModeration?.hidden) } }
+        : {}),
+    });
+  });
+
+  const ownerPublicProfile = (member: MemberProfile) => {
+    const stats = durableDb.getPublicProfileViewStats(member.id);
+    return {
+      handle: member.publicHandle,
+      path: `/p/${member.publicHandle}`,
+      isPublic: member.careerProfilePublic !== false,
+      hiddenByModeration: Boolean(member.publicProfileModeration?.hidden),
+      notice: PUBLIC_PROFILE_NOTICE,
+      identifyWhenViewing: member.identifyWhenViewing === true,
+      views: {
+        windowDays: stats.windowDays,
+        total: stats.total,
+        anonymous: stats.anonymous,
+        identified: stats.identifiedViews,
+        daily: stats.daily,
+        // Only viewers who chose to be identified; deleted or deactivated viewers are dropped.
+        viewers: stats.viewers
+          .map((v) => ({ v, m: durableDb.getMemberById(v.memberId) }))
+          .filter(({ m }) => m && !m.deactivated && m.identifyWhenViewing === true)
+          .slice(0, 50)
+          .map(({ v, m }) => ({ fullName: m!.fullName, headline: m!.headline, avatarUrl: m!.avatarUrl, handle: m!.publicHandle ?? null, viewedAt: v.at })),
+      },
+    };
+  };
+
+  fastify.get('/api/me/public-profile', { preHandler: authenticate }, async (req, reply) => {
+    const member = durableDb.getMemberById(req.user!.userId);
+    if (!member) return reply.status(404).send({ error: 'Member not found' });
+    if (!member.publicHandle) await durableDb.saveMemberAsync({ ...member }); // assigns the handle (applyOpenProfilePolicy)
+    reply.header('Cache-Control', 'private, no-store');
+    return reply.send(ownerPublicProfile(durableDb.getMemberById(member.id)!));
+  });
+
+  fastify.put('/api/me/public-profile', { preHandler: authenticate }, async (req: FastifyRequest<{ Body: Record<string, unknown> }>, reply) => {
+    const body = req.body || {};
+    const member = durableDb.getMemberById(req.user!.userId);
+    if (!member) return reply.status(404).send({ error: 'Member not found' });
+    const next: MemberProfile = { ...member };
+    for (const key of Object.keys(body)) {
+      if (key !== 'isPublic' && key !== 'identifyWhenViewing') return reply.status(400).send({ error: `Unknown field: ${key}` });
+      if (typeof body[key] !== 'boolean') return reply.status(400).send({ error: `${key} must be true or false` });
+    }
+    if (typeof body.isPublic === 'boolean') next.careerProfilePublic = body.isPublic;
+    if (typeof body.identifyWhenViewing === 'boolean') next.identifyWhenViewing = body.identifyWhenViewing;
+    next.privacyChoiceMade = true;
+    await durableDb.saveMemberAsync(next);
+    return reply.send(ownerPublicProfile(durableDb.getMemberById(member.id)!));
+  });
+
+  fastify.post('/api/public/profiles/:handle/report', { preHandler: authenticate }, async (req: FastifyRequest<{ Params: { handle: string }; Body: Record<string, any> }>, reply) => {
+    const { reason, details } = req.body || {};
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 100) return reply.status(400).send({ error: 'A reason of at most 100 characters is required' });
+    if (details !== undefined && (typeof details !== 'string' || details.length > 2000)) return reply.status(400).send({ error: 'Details must be at most 2000 characters' });
+    const member = durableDb.getMemberByPublicHandle(req.params.handle);
+    if (!member || member.id === req.user!.userId || publicProfileBlock(member, null)) return reply.status(404).send({ error: 'NOT_FOUND' });
+    const r = publicProfileReports.hit(`report:${req.user!.userId}`);
+    if (!r.allowed) return reply.status(429).send({ error: 'RATE_LIMITED', retryAfter: r.retryAfter });
+    const duplicate = durableDb.getAbuseReports().some((a) => a.reporterId === req.user!.userId && a.reportedMemberId === member.id && !a.targetType && a.status === 'pending');
+    if (duplicate) return reply.send({ success: true, duplicate: true });
+    const reportId = durableDb.submitAbuseReport(req.user!.userId, member.id, `public_profile: ${reason.trim()}`, (details || '').trim());
+    return reply.send({ success: true, reportId });
+  });
+
+  // Admin: reported public profiles and their moderation audit. Session AND stored admin role (requireAdmin).
+  fastify.get('/api/admin/public-profiles', { preHandler: requireAdmin }, async (req: FastifyRequest<{ Querystring: { status?: string } }>, reply) => {
+    const status = req.query?.status === 'all' ? 'all' : 'reported';
+    const reports = durableDb.getAbuseReports().filter((r) => !r.targetType);
+    const byMember = new Map<string, typeof reports>();
+    for (const r of reports) byMember.set(r.reportedMemberId, [...(byMember.get(r.reportedMemberId) ?? []), r]);
+    const members = status === 'all' ? durableDb.getAllMembers() : [...byMember.keys()].map((id) => durableDb.getMemberById(id)).filter(Boolean);
+    reply.header('Cache-Control', 'private, no-store');
+    return reply.send({
+      status,
+      items: (members as MemberProfile[])
+        .filter((m) => m.role !== 'admin')
+        .map((m) => {
+          const rs = (byMember.get(m.id) ?? []).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          return {
+            handle: m.publicHandle ?? null,
+            fullName: m.fullName,
+            isPublic: m.careerProfilePublic !== false,
+            hiddenByModeration: Boolean(m.publicProfileModeration?.hidden),
+            unavailableReason: publicProfileBlock(m, null),
+            openReports: rs.filter((r) => r.status === 'pending').length,
+            reports: rs.slice(0, 20).map((r) => ({ id: r.id, reason: r.reason, details: r.details, status: r.status, createdAt: r.createdAt })),
+            audit: (m.publicProfileModeration?.history ?? []).slice(-20).reverse(),
+          };
+        })
+        .sort((a, b) => b.openReports - a.openReports),
+    });
+  });
+
+  fastify.post('/api/admin/public-profiles/:handle', { preHandler: requireAdmin }, async (req: FastifyRequest<{ Params: { handle: string }; Body: Record<string, any> }>, reply) => {
+    const { action, note } = req.body || {};
+    if (action !== 'hide' && action !== 'unhide') return reply.status(400).send({ error: 'action must be hide or unhide' });
+    if (note !== undefined && (typeof note !== 'string' || note.length > 1000)) return reply.status(400).send({ error: 'note must be at most 1000 characters' });
+    const member = durableDb.getMemberByPublicHandle(req.params.handle);
+    if (!member) return reply.status(404).send({ error: 'NOT_FOUND' });
+    const at = new Date().toISOString();
+    const open = durableDb.getAbuseReports().filter((r) => !r.targetType && r.reportedMemberId === member.id && r.status === 'pending');
+    for (const r of open) {
+      durableDb.updateAbuseReport({ ...r, status: action === 'hide' ? 'resolved' : 'dismissed', reviewedBy: req.user!.userId, reviewedAt: at, ...(note ? { reviewNote: note } : {}) } as typeof r);
+    }
+    const history = [...(member.publicProfileModeration?.history ?? []), { action, by: req.user!.userId, at, note: note || null, closedReports: open.map((r) => r.id) }];
+    await durableDb.saveMemberAsync({ ...member, publicProfileModeration: { hidden: action === 'hide', history } });
+    return reply.send({ success: true, hidden: action === 'hide', closedReports: open.length });
+  });
 
   fastify.put('/api/profiles', { preHandler: authenticate }, async (req: FastifyRequest<{ Body: Record<string, any> }>, reply) => {
     const body = req.body || {};
