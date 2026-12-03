@@ -102,4 +102,22 @@ export class ConnectionsRepository {
     }
     assertDatabaseAvailable();
   }
+
+  /** Removes the block; a connection it ended stays ended ('removed'), so either side can reconnect. */
+  public static async unblockUser(blockerId: string, blockedId: string): Promise<void> {
+    if (isNeonConfigured()) {
+      await withNeonTransaction(async (client) => {
+        await client.query(`DELETE FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2`, [blockerId, blockedId]);
+        await client.query(
+          `UPDATE connection_records SET status = 'removed', updated_at = CURRENT_TIMESTAMP
+           WHERE status = 'blocked'
+             AND ((requester_id = $1 AND recipient_id = $2) OR (requester_id = $2 AND recipient_id = $1))
+             AND NOT EXISTS (SELECT 1 FROM user_blocks WHERE blocker_id = $2 AND blocked_id = $1)`,
+          [blockerId, blockedId]
+        );
+      });
+      return;
+    }
+    assertDatabaseAvailable();
+  }
 }

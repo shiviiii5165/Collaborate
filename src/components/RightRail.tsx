@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Sparkles, Send, CheckCircle2, UserPlus, Check } from 'lucide-react';
+import { PersonAvatar } from './ConnectionsView';
 import { RecommendationMatch, MemberProfile } from '@/lib/types';
 
 interface RightRailProps {
@@ -90,7 +91,7 @@ export const RightRail: React.FC<RightRailProps> = ({
 
   return (
     <aside className="right-rail">
-      {/* People You May Know */}
+      {/* People you may know */}
       <div className="people-card">
         <div
           style={{
@@ -101,7 +102,7 @@ export const RightRail: React.FC<RightRailProps> = ({
           }}
         >
           <h2 style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0F172A' }}>
-            People You May Know
+            People you may know
           </h2>
           <button
             style={{ fontSize: '0.78rem', color: '#4F46E5', fontWeight: 700 }}
@@ -124,13 +125,9 @@ export const RightRail: React.FC<RightRailProps> = ({
             const org = rec.member.experience?.[0]?.company || rec.member.education?.[0]?.institution || '';
             return (
               <div key={rec.member.id} className="person-item">
-                <img
-                  src={rec.member.avatarUrl}
-                  alt=""
-                  className="person-avatar"
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => onViewProfile(rec.member.id)}
-                />
+                <button type="button" className="person-avatar-btn" onClick={() => onViewProfile(rec.member.id)} aria-label={`View ${rec.member.fullName}'s profile`}>
+                  <PersonAvatar person={rec.member} size={44} />
+                </button>
                 <div className="person-info">
                   <button
                     className="person-name"

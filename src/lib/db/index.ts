@@ -1548,6 +1548,22 @@ export class DurableCollaborateDatabase {
     this.persistToDisk();
   }
 
+  /** Unblock, also in the relational mirror (messaging checks user_blocks there). */
+  public async unblockMemberAsync(blockerId: string, blockedId: string): Promise<void> {
+    this.unblockMember(blockerId, blockedId);
+    if (isNeonConfigured()) {
+      await ConnectionsRepository.unblockUser(blockerId, blockedId);
+    }
+  }
+
+  /** Ids this member blocked (not the members who blocked them). */
+  public getMembersBlockedBy(blockerId: string): string[] {
+    return this.state.blockedUsers.flatMap((key) => {
+      const [a, b] = key.split(':');
+      return a === blockerId && b ? [b] : [];
+    });
+  }
+
   public isBlocked(userA: string, userB: string): boolean {
     return (
       this.state.blockedUsers.includes(`${userA}:${userB}`) ||

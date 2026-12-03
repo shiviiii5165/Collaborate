@@ -12,6 +12,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Sparkles, MapPin, CheckCircle2, UserPlus, Check, Eye, X, Clock, Users } from 'lucide-react';
 import { RecommendationMatch } from '@/lib/types';
+import { ownImage } from '@/lib/profile-image-upload';
 
 type ConnStatus = 'not_connected' | 'request_sent' | 'accepted' | string;
 type Direction = 'incoming' | 'outgoing' | null;
@@ -55,7 +56,7 @@ const initials = (name: string) =>
 
 function Avatar({ src, name, size = 50 }: { src?: string; name: string; size?: number }) {
   const [broken, setBroken] = useState(false);
-  if (!src || broken || src.endsWith('default_avatar.svg')) {
+  if (!src || broken || !ownImage(src)) {
     return (
       <span className="dv-avatar dv-avatar-initials" style={{ width: size, height: size }} aria-hidden="true">
         {initials(name)}
@@ -74,6 +75,51 @@ function contextLine(m: any): string | null {
   if (exp) parts.push(exp);
   else if (edu) parts.push(edu);
   return parts.length ? parts.join(' · ') : null;
+}
+
+const listText = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+/** "Why you're seeing this" in plain words: what they can help with, what you share, an idea. */
+function WhyBlock({ name, canHelp, shared, idea, mutual, fallback }: { name: string; canHelp: { skill: string; confirmed: boolean }[]; shared: string[]; idea: string | null; mutual: number; fallback: string | null }) {
+  const first = (name || '').split(/\s+/)[0] || 'They';
+  return (
+    <div className="dv-why">
+      {canHelp.length > 0 && (
+        <div className="dv-why-row">
+          <span className="dv-why-icon dv-why-icon--help" aria-hidden><UserPlus size={14} /></span>
+          <div>
+            <p className="dv-why-text"><strong>{first}</strong> knows {listText(canHelp.map((c) => c.skill))}, which you don&rsquo;t list yet.</p>
+            <div className="dv-why-chips">
+              {canHelp.map((c) => (
+                <span key={c.skill} className="dv-pill dv-pill--help">
+                  {c.skill}
+                  {c.confirmed && <CheckCircle2 size={12} aria-label="confirmed by AI Tathastu" />}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {shared.length > 0 && (
+        <div className="dv-why-row">
+          <span className="dv-why-icon dv-why-icon--shared" aria-hidden><Users size={14} /></span>
+          <div>
+            <p className="dv-why-text">You both work with {listText(shared)}.</p>
+          </div>
+        </div>
+      )}
+      {idea && (
+        <div className="dv-why-row">
+          <span className="dv-why-icon dv-why-icon--idea" aria-hidden><Sparkles size={14} /></span>
+          <p className="dv-why-text">{idea}</p>
+        </div>
+      )}
+      {mutual > 0 && (
+        <p className="dv-why-meta">{mutual} mutual connection{mutual > 1 ? 's' : ''}</p>
+      )}
+      {fallback && canHelp.length === 0 && shared.length === 0 && <p className="dv-why-text">{fallback}</p>}
+    </div>
+  );
 }
 
 export const PeopleDiscoverView: React.FC<PeopleDiscoverViewProps> = ({
@@ -268,47 +314,14 @@ export const PeopleDiscoverView: React.FC<PeopleDiscoverViewProps> = ({
 
   return (
     <div className="dv-root">
-      <div className="info-card">
-        <div className="discover-head dv-head">
-          <div>
-            <h2 className="dv-title">Discover people</h2>
-            <p className="dv-intro">People are ordered by how well their skills, projects and goals fit yours.</p>
-          </div>
-          {userPlan === 'free' ? (
-            <div className="dv-quota">
-              <div className="dv-quota-main">Full-profile views today: {quotaRemaining}/3</div>
-              <button type="button" className="dv-link-btn" onClick={onOpenUpgradeModal}>
-                Upgrade for unlimited views
-              </button>
-            </div>
-          ) : (
-            <div className="premium-badge-tag" style={{ padding: '6px 14px' }}>
-              Unlimited full-profile views
-            </div>
-          )}
+      {searchQuery && (
+        <div className="dv-searching">
+          <Search size={14} aria-hidden="true" /> Showing results for “{searchQuery}”
+          <button type="button" className="dv-link-btn" onClick={() => onSearchChange('')}>
+            Clear
+          </button>
         </div>
-
-        {searchQuery && (
-          <div className="dv-searching">
-            <Search size={14} aria-hidden="true" /> Showing results for “{searchQuery}”
-            <button type="button" className="dv-link-btn" onClick={() => onSearchChange('')}>
-              Clear
-            </button>
-          </div>
-        )}
-
-        {topSkills.length > 0 && (
-          <div className="dv-filters" role="group" aria-label="Filter by skill">
-            <span className="dv-filter-label">Skills:</span>
-            {['all', ...topSkills].map((s) => (
-              <button key={s} type="button" className={`dv-chip ${selectedSkill === s ? 'is-active' : ''}`} aria-pressed={selectedSkill === s} onClick={() => setSelectedSkill(s)}>
-                {s === 'all' ? 'All' : s}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
+      )}
       {notice && (
         <div className={`dv-notice ${notice.kind === 'error' ? 'is-error' : ''}`} role="status">
           {notice.text}
@@ -337,6 +350,11 @@ export const PeopleDiscoverView: React.FC<PeopleDiscoverViewProps> = ({
               const shared = rec.explanation?.sharedSkills ?? [];
               const complementary = rec.explanation?.complementarySkills ?? [];
               const relevant = [...new Set([...helps.map((h) => h.skill), ...complementary, ...shared])].slice(0, 5);
+              // Skills they bring that you don't list, with whether AI Tathastu confirmed them.
+              const canHelp = [
+                ...helps.map((h) => ({ skill: h.skill, confirmed: /verified|confirmed/i.test(h.evidence || '') })),
+                ...complementary.filter((s) => !helps.some((h) => h.skill === s)).map((s) => ({ skill: s, confirmed: false })),
+              ].slice(0, 4);
               return (
                 <article key={m.id} className="info-card dv-rec">
                   <button type="button" className="dv-person" onClick={() => onViewProfile(m.id)}>
@@ -351,26 +369,14 @@ export const PeopleDiscoverView: React.FC<PeopleDiscoverViewProps> = ({
                     </span>
                   </button>
 
-                  <div className="dv-reason">
-                    <span className="dv-reason-label">Why recommended</span>
-                    <p>{rec.reason}</p>
-                    {rec.explanation?.possibleCollaboration && <p className="dv-reason-extra">{rec.explanation.possibleCollaboration}</p>}
-                    {rec.mutualCount > 0 && (
-                      <p className="dv-reason-extra">
-                        <Users size={12} aria-hidden="true" /> {rec.mutualCount} mutual connection{rec.mutualCount > 1 ? 's' : ''}
-                      </p>
-                    )}
-                  </div>
-
-                  {relevant.length > 0 && (
-                    <div className="dv-skills" aria-label="Relevant skills">
-                      {relevant.map((s) => (
-                        <span key={s} className={`dv-skill ${shared.includes(s) ? 'is-shared' : 'is-complementary'}`} title={shared.includes(s) ? 'You both list this skill' : 'A skill that complements yours'}>
-                          {s}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                  <WhyBlock
+                    name={m.fullName}
+                    canHelp={canHelp}
+                    shared={shared.filter((s) => !canHelp.some((h) => h.skill === s)).slice(0, 4)}
+                    idea={rec.explanation?.possibleCollaboration ?? null}
+                    mutual={rec.mutualCount}
+                    fallback={relevant.length === 0 ? rec.reason : null}
+                  />
 
                   <div className="dv-card-actions">
                     <button className="btn-secondary dv-btn" onClick={() => onViewProfile(m.id)}>

@@ -923,6 +923,7 @@ export default function CollaborateApp() {
               currentUser={currentUser}
               onOpenChatWith={handleOpenChatWith}
               onViewProfile={handleViewProfile}
+              onNavigateDiscover={() => setCurrentTab('discover')}
             />
           )}
 

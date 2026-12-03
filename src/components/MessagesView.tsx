@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Send, CheckCheck, ShieldAlert, CheckCircle2, Lock, ArrowLeft } from 'lucide-react';
 import { DirectMessage, MemberProfile } from '@/lib/types';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface MessagesViewProps {
   currentUser: MemberProfile;
@@ -145,10 +146,17 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, initial
     }
   };
 
-  const handleBlock = async () => {
+  const [confirmBlock, setConfirmBlock] = useState(false);
+  const [blocking, setBlocking] = useState(false);
+
+  const handleBlock = () => {
+    if (activeConv) setConfirmBlock(true);
+  };
+
+  const doBlock = async () => {
     if (!activeConv) return;
     const name = activeConv.otherMember.fullName;
-    if (!window.confirm(`Block ${name}? They won't be able to message or connect with you, and this chat will be hidden.`)) return;
+    setBlocking(true);
     try {
       const res = await fetch('/api/connections', {
         method: 'POST',
@@ -161,8 +169,12 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, initial
       await fetchConversations();
     } catch {
       setSendError(`Could not block ${name}. Please try again.`);
+    } finally {
+      setBlocking(false);
+      setConfirmBlock(false);
     }
   };
+  const blockName = activeConv?.otherMember?.fullName || 'this member';
 
   const filteredConversations = conversations.filter((c) =>
     (c.otherMember?.fullName ?? '').toLowerCase().includes(searchFilter.toLowerCase())
@@ -170,6 +182,17 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, initial
 
   return (
     <div className={`messaging-workspace ${threadOpen && activeConv ? 'thread-open' : ''}`}>
+      {confirmBlock && (
+        <ConfirmDialog
+          title={`Block ${blockName}?`}
+          body={`${blockName} won't be able to see your profile, send you invitations or message you, and this chat will be hidden. ${blockName} won't be notified. You can unblock at any time from Connections › Blocked.`}
+          actionLabel="Block"
+          danger
+          busy={blocking}
+          onConfirm={doBlock}
+          onCancel={() => setConfirmBlock(false)}
+        />
+      )}
       {/* Left Conversations Sidebar */}
       <div className="conversations-sidebar">
         <div className="conversations-header">

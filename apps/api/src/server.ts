@@ -913,6 +913,11 @@ export function buildServer(): FastifyInstance {
       accepted: connections.filter((c) => c.status === 'accepted').flatMap(withMember),
       pendingReceived: connections.filter((c) => c.status === 'request_sent' && c.recipientId === userId).flatMap(withMember),
       pendingSent: connections.filter((c) => c.status === 'request_sent' && c.requesterId === userId).flatMap(withMember),
+      // Members this user blocked (never who blocked them): just enough to recognise and unblock.
+      blocked: durableDb.getMembersBlockedBy(userId).flatMap((id) => {
+        const m = durableDb.getMemberById(id);
+        return m && !m.deactivated ? [{ id: m.id, fullName: m.fullName, headline: m.headline || '', avatarUrl: m.avatarUrl || '' }] : [];
+      }),
     });
   });
 
@@ -991,7 +996,7 @@ export function buildServer(): FastifyInstance {
 
     if (action === 'unblock') {
       if (!targetId) return reply.status(400).send({ error: 'targetMemberId or targetUserId required' });
-      durableDb.unblockMember(userId, targetId);
+      await durableDb.unblockMemberAsync(userId, targetId);
       return reply.send({ success: true, unblocked: true });
     }
 
