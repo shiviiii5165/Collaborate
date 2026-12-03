@@ -449,8 +449,31 @@ await test('Password-less existing account is never merged on matching email alo
   const seed = { ...durableDb.getAllMembers()[0] };
   durableDb.saveMember({ ...seed, id: `usr_nopw_${runId}`, email: id.email, tathastu_user_id: undefined });
   const res = await callback(await startFlow(id));
-  assert.strictEqual(authErrorOf(res), 'identity_conflict');
+  assert.strictEqual(authErrorOf(res), 'identity_unverified');
   assert.strictEqual(durableDb.getMappingByExternalSub('aitathastu_oidc', id.sub), null);
+});
+
+await test('An SSO-created account that was disconnected (integration.revoked) reconnects on the next AI Tathastu sign-in', async () => {
+  const id = newIdentity('revoked');
+  const first = await callback(await startFlow(id));
+  assert.ok(cookieValue(first, 'collaborate_session'));
+  const memberId = durableDb.getMappingByExternalSub('aitathastu_oidc', id.sub).memberId;
+  const m = structuredClone(durableDb.getMemberById(memberId));
+  TathastuSsoService.unlinkAndPurge(m); // what Disconnect / integration.revoked does
+  durableDb.saveMember(m);
+  assert.strictEqual(durableDb.getMappingByExternalSub('aitathastu_oidc', id.sub), null);
+
+  for (const sub of [id.sub, `urn:tathastu:person:revoked_new_${runId}`]) {
+    const res = await callback(await startFlow({ ...id, sub }));
+    assert.strictEqual(authErrorOf(res), null, `sign-in with ${sub}`);
+    assert.ok(cookieValue(res, 'collaborate_session'));
+    assert.strictEqual(durableDb.getMappingByExternalSub('aitathastu_oidc', sub).memberId, memberId);
+    if (sub === id.sub) {
+      const again = structuredClone(durableDb.getMemberById(memberId));
+      TathastuSsoService.unlinkAndPurge(again);
+      durableDb.saveMember(again);
+    }
+  }
 });
 
 // ---------------------------------------------------------------------------

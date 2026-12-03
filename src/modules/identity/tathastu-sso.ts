@@ -288,6 +288,11 @@ export class TathastuSsoService {
         // Ownership checks below still apply (a password account must confirm its Collaborate password).
         const existingMap = durableDb.getMappingByMemberId('aitathastu_oidc', existingByEmail.id);
         const relink = !!existingMap && existingMap.externalSubjectId !== externalSubjectId;
+        // The account was linked through AI Tathastu for this email before, even if that link was later removed
+        // (Disconnect / integration.revoked keeps the profile, drops the mapping and remembers the subject in
+        // unlinkedTathastuSubjects), or AI Tathastu created it. Signing in with AI Tathastu again reconnects it.
+        const linkedBefore =
+          !!existingMap || (existingByEmail.unlinkedTathastuSubjects?.length ?? 0) > 0 || existingByEmail.autoProvisioned === true;
 
         // Anti-Takeover Rule: If account has password credentials, require confirmation password!
         const cred = durableDb.getCredential(existingByEmail.id);
@@ -304,19 +309,22 @@ export class TathastuSsoService {
           if (!valid) {
             throw new Error('INVALID_PASSWORD: Invalid Collaborate password for account linking confirmation.');
           }
-        } else if (!relink) {
+        } else if (!linkedBefore) {
           // No password and never linked through AI Tathastu: never merge on matching email alone.
           throw new Error(
-            'IDENTITY_MISMATCH: An existing Collaborate account uses this email but cannot be verified for linking.'
+            'IDENTITY_UNVERIFIED: An existing Collaborate account uses this email but cannot be verified for linking.'
           );
         }
         // (no password but linked before: the account was created through AI Tathastu SSO for this verified email)
 
         if (relink && existingMap) {
           durableDb.removeMapping(existingMap.id);
-          console.info(JSON.stringify({ event: 'sso_relinked_subject', memberId: existingByEmail.id }));
         }
+        console.info(JSON.stringify({ event: existingMap ? 'sso_relinked_subject' : 'sso_reconnected', memberId: existingByEmail.id }));
         member = structuredClone(existingByEmail);
+        if (member.unlinkedTathastuSubjects?.includes(externalSubjectId)) {
+          member.unlinkedTathastuSubjects = member.unlinkedTathastuSubjects.filter((s) => s !== externalSubjectId);
+        }
       } else {
         // Brand new member registering via AI Tathastu SSO. Nothing is asserted that the
         // member or a reviewer has not confirmed: no verification badge, no invented

@@ -21,6 +21,8 @@ export const SSO_ERROR_MESSAGES = {
   link_expired: 'The account-linking request expired. Please sign in with AI Tathastu again.',
   identity_conflict:
     'This Collaborate account is already linked to a different AI Tathastu account. Contact support if this is unexpected.',
+  identity_unverified:
+    'A Collaborate account already uses this email, but it has no password and was never connected to AI Tathastu, so we can’t confirm it’s yours. Contact support to connect it.',
   sso_failed: 'Sign-in with AI Tathastu failed. Please try again or use your Collaborate password.',
 } as const;
 
@@ -75,6 +77,8 @@ export function classifySsoError(err: unknown): SsoErrorCode {
       return 'link_password_invalid';
     case 'IDENTITY_MISMATCH':
       return 'identity_conflict';
+    case 'IDENTITY_UNVERIFIED':
+      return 'identity_unverified';
     default:
       return 'sso_failed';
   }
