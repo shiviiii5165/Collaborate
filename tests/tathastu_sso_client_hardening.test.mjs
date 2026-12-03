@@ -404,7 +404,9 @@ await test('Link endpoint without a valid pending cookie is rejected', async () 
   assert.strictEqual(JSON.parse(forged.body).error, 'link_expired');
 });
 
-await test('Different external subjects cannot collide on one Collaborate account', async () => {
+await test('A new AI Tathastu subject with the same verified email must prove the Collaborate password, then re-links', async () => {
+  // AI Tathastu emails are unique and verified, so a new subject with this email is the same person after the old
+  // AI Tathastu account was deleted. A password account still has to prove ownership before the link moves.
   const id = newIdentity('collide');
   const pw = 'CollidePassw0rd!';
   await IdentityService.registerStandalone(id.email, pw, 'Collision Owner');
@@ -413,16 +415,33 @@ await test('Different external subjects cannot collide on one Collaborate accoun
   const linked = await app.inject({ method: 'POST', url: '/api/auth/tathastu/link', headers: { cookie: `tathastu_pending_link=${pending}` }, payload: { password: pw } });
   assert.strictEqual(linked.statusCode, 200);
 
-  // A different AI Tathastu subject presenting the same email.
-  const intruder = { ...id, sub: `urn:tathastu:person:intruder_${runId}` };
-  const res = await callback(await startFlow(intruder));
-  assert.strictEqual(authErrorOf(res), 'identity_conflict');
+  const again = { ...id, sub: `urn:tathastu:person:resignup_${runId}` };
+  const res = await callback(await startFlow(again));
+  assert.strictEqual(authErrorOf(res), 'account_link_required');
   assert.strictEqual(cookieValue(res, 'collaborate_session'), null);
-  // Even with the correct password via a forged pending token, the mapping cannot be stolen.
-  const forgedPending = await signPendingLinkToken({ externalSubjectId: intruder.sub, email: intruder.email, fullName: 'x' });
-  const steal = await app.inject({ method: 'POST', url: '/api/auth/tathastu/link', headers: { cookie: `tathastu_pending_link=${forgedPending}` }, payload: { password: pw } });
-  assert.strictEqual(steal.statusCode, 400);
-  assert.strictEqual(JSON.parse(steal.body).error, 'identity_conflict');
+  const pending2 = cookieValue(res, 'tathastu_pending_link');
+  const wrong = await app.inject({ method: 'POST', url: '/api/auth/tathastu/link', headers: { cookie: `tathastu_pending_link=${pending2}` }, payload: { password: 'not-the-password' } });
+  assert.notStrictEqual(wrong.statusCode, 200);
+  assert.strictEqual(durableDb.getMappingByExternalSub('aitathastu_oidc', again.sub), null);
+  const ok = await app.inject({ method: 'POST', url: '/api/auth/tathastu/link', headers: { cookie: `tathastu_pending_link=${pending2}` }, payload: { password: pw } });
+  assert.strictEqual(ok.statusCode, 200);
+  assert.ok(durableDb.getMappingByExternalSub('aitathastu_oidc', again.sub));
+  assert.strictEqual(durableDb.getMappingByExternalSub('aitathastu_oidc', id.sub), null);
+});
+
+await test('An SSO-created account re-links when the same verified email returns with a new AI Tathastu subject', async () => {
+  const id = newIdentity('ssoonly');
+  const first = await callback(await startFlow(id));
+  assert.ok(cookieValue(first, 'collaborate_session'));
+  const memberId = durableDb.getMappingByExternalSub('aitathastu_oidc', id.sub).memberId;
+
+  const again = { ...id, sub: `urn:tathastu:person:ssoonly_again_${runId}` };
+  const res = await callback(await startFlow(again));
+  assert.strictEqual(authErrorOf(res), null);
+  assert.ok(cookieValue(res, 'collaborate_session'));
+  assert.strictEqual(durableDb.getMappingByExternalSub('aitathastu_oidc', again.sub).memberId, memberId);
+  assert.strictEqual(durableDb.getMappingByExternalSub('aitathastu_oidc', id.sub), null);
+  assert.strictEqual(durableDb.getMemberById(memberId).tathastu_user_id, again.sub);
 });
 
 await test('Password-less existing account is never merged on matching email alone', async () => {

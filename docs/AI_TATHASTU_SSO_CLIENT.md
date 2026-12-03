@@ -101,7 +101,8 @@ The login page maps each code to plain-language text (`src/lib/auth/sso-errors.t
 1. A known AI Tathastu `sub` (mapping or `tathastu_user_id`) signs in to its mapped Collaborate account.
 2. If the `sub` is new and no Collaborate account uses the email, a new account is created and mapped.
 3. If the `sub` is new and a Collaborate account **with a password** uses the email, Collaborate asks for that password (`account_link_required`) and links only after the password is verified. Accounts are never merged on email alone.
-4. If the `sub` is new and the matching account has **no password**, or is already linked to a different `sub`, the request is refused (`identity_conflict`).
+4. If the `sub` is new and the matching account has **no password** and was never linked through AI Tathastu, the request is refused (`identity_conflict`).
+5. If the matching account is already linked to a **different** `sub` with this same email, the person signed up to AI Tathastu again (AI Tathastu emails are unique and verified, so the earlier account was deleted or changed its email). The link moves to the new `sub`: a password account must first confirm its Collaborate password (step 3), and an account created through AI Tathastu SSO re-links directly. Logged as `sso_relinked_subject`.
 5. Linking keeps the existing password, local profile edits (headline, about), connections and messages.
 
 Profile sync is separate from sign-in. It copies only approved professional fields. Private chats, passwords, protected documents and academic records are never imported.

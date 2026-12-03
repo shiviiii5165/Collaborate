@@ -281,11 +281,13 @@ export class TathastuSsoService {
       // Check if an existing Collaborate account has this email
       const existingByEmail = durableDb.getMemberByEmail(externalEmail);
       if (existingByEmail) {
-        // Prevent collision: verify not already bound to a different external subject ID
+        // Linked earlier to a DIFFERENT AI Tathastu account with this same email. AI Tathastu keeps emails unique
+        // (users_email_lower_key) and only signs in Google/LinkedIn-verified emails, so a new subject arriving with
+        // this verified email means the earlier AI Tathastu account was deleted or moved to another email: the
+        // same person signed up again. Re-link to the new subject instead of locking them out of their profile.
+        // Ownership checks below still apply (a password account must confirm its Collaborate password).
         const existingMap = durableDb.getMappingByMemberId('aitathastu_oidc', existingByEmail.id);
-        if (existingMap && existingMap.externalSubjectId !== externalSubjectId) {
-          throw new Error('IDENTITY_MISMATCH: This Collaborate account is already linked to a different AI Tathastu subject ID.');
-        }
+        const relink = !!existingMap && existingMap.externalSubjectId !== externalSubjectId;
 
         // Anti-Takeover Rule: If account has password credentials, require confirmation password!
         const cred = durableDb.getCredential(existingByEmail.id);
@@ -302,13 +304,18 @@ export class TathastuSsoService {
           if (!valid) {
             throw new Error('INVALID_PASSWORD: Invalid Collaborate password for account linking confirmation.');
           }
-        } else {
-          // No password to confirm ownership with: never merge on matching email alone.
+        } else if (!relink) {
+          // No password and never linked through AI Tathastu: never merge on matching email alone.
           throw new Error(
             'IDENTITY_MISMATCH: An existing Collaborate account uses this email but cannot be verified for linking.'
           );
         }
+        // (no password but linked before: the account was created through AI Tathastu SSO for this verified email)
 
+        if (relink && existingMap) {
+          durableDb.removeMapping(existingMap.id);
+          console.info(JSON.stringify({ event: 'sso_relinked_subject', memberId: existingByEmail.id }));
+        }
         member = structuredClone(existingByEmail);
       } else {
         // Brand new member registering via AI Tathastu SSO. Nothing is asserted that the
