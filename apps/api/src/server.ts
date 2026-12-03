@@ -1263,6 +1263,14 @@ export function buildServer(): FastifyInstance {
    * Previously only GET/POST/DELETE existed, so every Settings action answered 404 in production.
    * Each action validates its input; unknown keys are ignored, never stored.
    */
+  // Sign-in facts the Settings screen needs (e.g. whether to ask for a password before deleting).
+  fastify.get('/api/settings/account', { preHandler: authenticate }, async (req: FastifyRequest, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const member = durableDb.getMemberById(req.user!.userId);
+    if (!member) return reply.status(404).send({ error: 'Member not found' });
+    return reply.send({ hasPassword: Boolean(durableDb.getCredential(member.id)), signInWithTathastu: Boolean(member.isLinkedWithTathastu || member.tathastu_user_id) });
+  });
+
   fastify.put('/api/settings', { preHandler: authenticate }, async (req: FastifyRequest<{ Body: Record<string, any> }>, reply) => {
     const body = req.body || {};
     const userId = req.user!.userId;
