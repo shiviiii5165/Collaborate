@@ -30,6 +30,8 @@ export interface MediaDoc {
   fileName: string;
   status: MediaStatus;
   postId?: string;
+  /** Set when the file is the owner's profile photo or cover image. */
+  profileSlot?: 'avatar' | 'banner';
   createdAt: string;
   uploadedAt?: string;
   attachedAt?: string;
@@ -260,6 +262,66 @@ export function syncPostMedia(postId: string, mediaIds: string[]): void {
 }
 
 // ---------------------------------------------------------------------------
+// Profile photo and cover image
+// ---------------------------------------------------------------------------
+export const PROFILE_MEDIA_PREFIX = '/api/profile-media/';
+const PROFILE_MEDIA_RE = /^\/api\/profile-media\/(med_[a-z0-9]+)$/;
+
+/** The media id inside a profile image URL, or null when the URL is not an uploaded profile image. */
+export function profileMediaId(url: unknown): string | null {
+  const m = typeof url === 'string' ? PROFILE_MEDIA_RE.exec(url) : null;
+  return m ? m[1] : null;
+}
+
+/**
+ * Validates an uploaded profile image: owned by the member, an image, finished uploading, and
+ * either unused or already this member's image in the same slot.
+ */
+export function resolveProfileImage(userId: string, url: unknown, slot: 'avatar' | 'banner'): MediaDoc {
+  const id = profileMediaId(url);
+  const doc = id ? (media()[id] as MediaDoc | undefined) : undefined;
+  const unavailable = err(400, 'MEDIA_NOT_FOUND', 'That image is not available. Please upload it again.');
+  if (!doc || doc.ownerId !== userId) throw unavailable;
+  if (doc.kind !== 'image') throw err(400, 'UNSUPPORTED_FILE_TYPE', 'Choose a JPEG, PNG, WebP or GIF image.');
+  if (doc.status === 'pending') throw err(400, 'UPLOAD_INCOMPLETE', 'Wait for the upload to finish before saving.');
+  const usable = doc.status === 'ready' || (doc.status === 'attached' && doc.profileSlot === slot && !doc.postId);
+  if (!usable) throw unavailable;
+  return doc;
+}
+
+/** Marks the member's current photo/cover attached and the previous one in that slot detached. */
+export function syncProfileMedia(userId: string, slot: 'avatar' | 'banner', url: unknown): void {
+  const keepId = profileMediaId(url);
+  const all = media();
+  const ts = nowIso();
+  let dirty = false;
+  for (const doc of Object.values(all) as MediaDoc[]) {
+    if (doc.ownerId === userId && doc.profileSlot === slot && doc.status === 'attached' && doc.id !== keepId) {
+      all[doc.id] = { ...doc, status: 'detached', detachedAt: ts };
+      dirty = true;
+    }
+  }
+  const keep = keepId ? (all[keepId] as MediaDoc | undefined) : undefined;
+  if (keep && keep.ownerId === userId && (keep.status !== 'attached' || keep.profileSlot !== slot)) {
+    all[keep.id] = { ...keep, status: 'attached', profileSlot: slot, attachedAt: ts };
+    dirty = true;
+  }
+  if (dirty) changed();
+}
+
+/**
+ * Signed URL for a profile photo or cover. These are shown wherever the member's name is shown
+ * (including a public profile), so only attached profile images are served, never other media.
+ */
+export async function profileImageUrl(id: unknown) {
+  const doc = typeof id === 'string' ? (media()[id] as MediaDoc | undefined) : undefined;
+  if (!doc || doc.status !== 'attached' || !doc.profileSlot || doc.kind !== 'image') throw err(404, 'MEDIA_NOT_FOUND', 'This file is not available.');
+  const store = requireMediaStore();
+  const url = await store.presignGet(doc.key, MEDIA_LIMITS.readUrlSeconds, { contentType: doc.contentType });
+  return { url, expiresIn: MEDIA_LIMITS.readUrlSeconds };
+}
+
+// ---------------------------------------------------------------------------
 // Reading
 // ---------------------------------------------------------------------------
 /**
@@ -297,6 +359,12 @@ function isOrphan(doc: MediaDoc, now: number): boolean {
     case 'deleting':
       return age(doc.detachedAt) > MEDIA_LIMITS.deletingTtlMs;
     case 'attached': {
+      if (doc.profileSlot) {
+        // A profile image the member has since replaced or removed (or whose account is gone).
+        const member = durableDb.getMemberById(doc.ownerId) as any;
+        const current = doc.profileSlot === 'avatar' ? member?.avatarUrl : member?.bannerUrl;
+        return profileMediaId(current) !== doc.id;
+      }
       // Attached to a post that no longer exists or was deleted by its author.
       const post = doc.postId ? (durableDb.getSocialState().posts[doc.postId] as any) : undefined;
       return !post || Boolean(post.deletedAt);

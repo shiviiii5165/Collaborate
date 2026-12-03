@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { ownImage, uploadProfileImage } from '@/lib/profile-image-upload';
 import {
   CheckCircle2,
   MapPin,
@@ -13,17 +14,17 @@ import {
   GitBranch,
   TrendingUp,
   FileText,
-  Edit3,
   ExternalLink,
   Globe,
   Star,
   GitFork,
   ArrowRight,
-  Sparkles,
   ShieldCheck,
   Check,
   Plus,
   Bookmark,
+  Pencil,
+  Camera,
 } from 'lucide-react';
 
 const GithubIcon = ({ size = 16 }: { size?: number }) => (
@@ -77,7 +78,14 @@ function knownCount(importedSection: unknown[] | null | undefined, value: number
   return value > 0 ? value : '—';
 }
 
-const initial = (s: string) => (s || '?').trim().charAt(0).toUpperCase() || '?';
+const initials = (s: string) =>
+  (s || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w.charAt(0).toUpperCase())
+    .join('') || '?';
 
 const formatDate = (iso: string | null | undefined) => {
   if (!iso) return null;
@@ -93,6 +101,8 @@ interface ProfileViewProps {
   onMessage?: () => void;
   onEditProfile?: () => void;
   onOpenFederationSync?: () => void;
+  /** Called with the saved member after the owner changes their photo or cover. */
+  onProfileUpdated?: (updated: MemberProfile) => void;
   /** Content of the additional Posts tab (the member's feed posts). Omitted = no Posts tab. */
   postsSlot?: React.ReactNode;
 }
@@ -104,16 +114,39 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onConnect,
   onMessage,
   onEditProfile,
-  onOpenFederationSync,
+  onOpenFederationSync: _onOpenFederationSync,
+  onProfileUpdated,
   postsSlot,
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'projects' | 'skills' | 'experience' | 'education' | 'achievements' | 'activity' | 'posts'>('overview');
   const [isSaved, setIsSaved] = useState(false);
   const [syncStatusText, setSyncStatusText] = useState<string | null>(null);
+  const [uploading, setUploading] = useState<'avatar' | 'banner' | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const coverInput = useRef<HTMLInputElement>(null);
+  const avatarInput = useRef<HTMLInputElement>(null);
+  const cover = ownImage(member.bannerUrl);
+  const avatar = ownImage(member.avatarUrl);
+
+  const onPickImage = async (e: React.ChangeEvent<HTMLInputElement>, slot: 'avatar' | 'banner') => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImageError(null);
+    setUploading(slot);
+    try {
+      const updated = await uploadProfileImage(file, slot);
+      onProfileUpdated?.(updated);
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : 'Could not upload the image. Please try again.');
+    } finally {
+      setUploading(null);
+    }
+  };
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.search.includes('auth_success=true')) {
-      setSyncStatusText('Synced just now');
+      setSyncStatusText('Profile updated from AI Tathastu');
       const timer = setTimeout(() => setSyncStatusText(null), 5000);
       return () => clearTimeout(timer);
     }
@@ -181,49 +214,58 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   return (
     <div className="profile-card">
-      {/* Cover Banner */}
-      <div className="cover-banner-wrapper">
-        <img
-          src={member.bannerUrl || '/images/campus_banner.jpg'}
-          alt="Campus Banner"
-          className="cover-banner-img"
-        />
-        <div className="cover-banner-quote">
-          &ldquo;You imagine, AI makes it happen.&rdquo;
-        </div>
+      {/* Cover image: the member's own upload, otherwise a calm neutral background. */}
+      <div className={`pv-cover ${cover ? '' : 'pv-cover--empty'}`}>
+        {cover && <img src={cover} alt="" className="pv-cover-img" />}
+        {isSelf && (
+          <>
+            <input ref={coverInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={(e) => onPickImage(e, 'banner')} />
+            <button
+              type="button"
+              className="pv-icon-btn pv-cover-edit"
+              onClick={() => coverInput.current?.click()}
+              disabled={uploading !== null}
+              aria-label={cover ? 'Change cover image' : 'Add cover image'}
+              title={cover ? 'Change cover image' : 'Add cover image'}
+            >
+              {uploading === 'banner' ? <span className="pv-spinner" aria-hidden /> : <Pencil size={16} />}
+            </button>
+          </>
+        )}
       </div>
 
       {/* Header Body */}
       <div className="profile-header-body">
         {/* Avatar & Action Row */}
         <div className="profile-avatar-row">
-          <div className="avatar-wrapper">
-            <img
-              src={member.avatarUrl}
-              alt={member.fullName}
-              className="avatar-img"
-            />
-            <div className="avatar-online-dot" title="Active on Collaborate" />
+          <div className="pv-avatar">
+            {avatar ? (
+              <img src={avatar} alt={member.fullName} className="pv-avatar-img" />
+            ) : (
+              <span className="pv-avatar-initials" aria-label={member.fullName}>{initials(member.fullName)}</span>
+            )}
+            {isSelf && (
+              <>
+                <input ref={avatarInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={(e) => onPickImage(e, 'avatar')} />
+                <button
+                  type="button"
+                  className="pv-avatar-edit"
+                  onClick={() => avatarInput.current?.click()}
+                  disabled={uploading !== null}
+                  aria-label={avatar ? 'Change profile photo' : 'Add profile photo'}
+                  title={avatar ? 'Change profile photo' : 'Add profile photo'}
+                >
+                  {uploading === 'avatar' ? <span className="pv-spinner" aria-hidden /> : <Camera size={16} />}
+                </button>
+              </>
+            )}
           </div>
 
           <div className="profile-action-btns">
             {isSelf ? (
-              <>
-                <button
-                  className="btn-secondary"
-                  onClick={() => {
-                    window.location.href = '/api/auth/tathastu/start';
-                  }}
-                  title="Synchronize profile from AI Tathastu"
-                >
-                  <Sparkles size={16} color="#6366F1" />
-                  <span>{syncStatusText || 'AI Tathastu Sync'}</span>
-                </button>
-                <button className="btn-primary" onClick={onEditProfile}>
-                  <Edit3 size={16} />
-                  <span>Edit Profile</span>
-                </button>
-              </>
+              <button type="button" className="pv-icon-btn pv-edit" onClick={onEditProfile} aria-label="Edit profile" title="Edit profile">
+                <Pencil size={18} />
+              </button>
             ) : (
               <>
                 {connectionStatus === 'accepted' ? (
@@ -263,7 +305,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     borderColor: isSaved ? '#C7D2FE' : '#E2E8F0',
                     background: isSaved ? '#EEF2FF' : '#FFFFFF',
                   }}
-                  title={isSaved ? 'Remove from saved' : 'Save profile bookmark'}
+                  title={isSaved ? 'Remove from saved' : 'Save this profile'}
                 >
                   <Bookmark size={16} fill={isSaved ? '#4F46E5' : 'none'} />
                   <span>{isSaved ? 'Saved' : 'Save'}</span>
@@ -293,7 +335,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </div>
 
-        <div className="profile-headline">{member.headline}</div>
+        {member.headline?.trim() ? (
+          <p className="pv-headline">{member.headline}</p>
+        ) : isSelf ? (
+          <button type="button" className="pv-add-headline" onClick={onEditProfile}>
+            Add a headline, for example &ldquo;Computer Science student at your university&rdquo;
+          </button>
+        ) : null}
+        {imageError && <p className="pv-error" role="alert">{imageError}</p>}
+        {isSelf && syncStatusText && <p className="pv-status" role="status">{syncStatusText}</p>}
 
         {/* Badges Pill Row */}
         <div className="badges-row">
@@ -417,7 +467,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
           onClick={() => setActiveTab('overview')}
         >
-          <Sparkles size={16} />
           <span>Overview</span>
         </button>
 
@@ -425,7 +474,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           className={`tab-btn ${activeTab === 'projects' ? 'active' : ''}`}
           onClick={() => setActiveTab('projects')}
         >
-          <Folder size={16} />
           <span>Projects</span>
         </button>
 
@@ -433,7 +481,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           className={`tab-btn ${activeTab === 'skills' ? 'active' : ''}`}
           onClick={() => setActiveTab('skills')}
         >
-          <Code2 size={16} />
           <span>Skills</span>
         </button>
 
@@ -455,7 +502,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           className={`tab-btn ${activeTab === 'achievements' ? 'active' : ''}`}
           onClick={() => setActiveTab('achievements')}
         >
-          <Trophy size={16} />
           <span>Achievements</span>
         </button>
 
@@ -471,7 +517,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             className={`tab-btn ${activeTab === 'posts' ? 'active' : ''}`}
             onClick={() => setActiveTab('posts')}
           >
-            <MessageSquare size={16} />
             <span>Posts</span>
           </button>
         )}
@@ -487,7 +532,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="info-card-title">About</div>
                 {isSelf && (
                   <button className="info-card-action" onClick={onEditProfile}>
-                    <Edit3 size={14} style={{ display: 'inline', marginRight: 4 }} />
+                    <Pencil size={14} style={{ display: 'inline', marginRight: 4 }} />
                     Edit
                   </button>
                 )}
@@ -650,7 +695,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     >
                       {skill}
                       {verifiedItem && (
-                        <span title="Verified Skill from AI Tathastu" style={{ display: 'inline-flex', verticalAlign: 'middle', marginLeft: 4 }}>
+                        <span title="Confirmed by AI Tathastu" style={{ display: 'inline-flex', verticalAlign: 'middle', marginLeft: 4 }}>
                           <CheckCircle2
                             size={12}
                             color="#10B981"
@@ -675,7 +720,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {/* Top Projects Card */}
             <div className="info-card">
               <div className="info-card-header">
-                <div className="info-card-title">Top Projects</div>
+                <div className="info-card-title">Projects</div>
                 <button
                   className="info-card-action"
                   onClick={() => setActiveTab('projects')}
@@ -770,7 +815,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="info-card-title">Education</div>
                 {isSelf && (
                   <button className="info-card-action" onClick={onEditProfile}>
-                    <Edit3 size={14} style={{ display: 'inline', marginRight: 4 }} />
+                    <Pencil size={14} style={{ display: 'inline', marginRight: 4 }} />
                     Edit
                   </button>
                 )}
@@ -805,7 +850,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0 }}>
-                All Projects ({member.projects.length})
+                Projects ({member.projects.length})
               </h3>
               {isSelf && (
                 <button
@@ -813,7 +858,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   style={{ fontSize: '0.8rem', padding: '6px 12px' }}
                   onClick={onEditProfile}
                 >
-                  <Plus size={14} /> Add / Manage Projects
+                  <Plus size={14} /> Add or edit projects
                 </button>
               )}
             </div>
@@ -823,7 +868,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div>No projects published yet.</div>
                 {isSelf && (
                   <button className="btn-primary" style={{ marginTop: 12, padding: '8px 16px', fontSize: '0.84rem' }} onClick={onEditProfile}>
-                    <Plus size={14} /> Add Your First Project
+                    <Plus size={14} /> Add a project
                   </button>
                 )}
               </div>
@@ -850,8 +895,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </div>
                     <div className="project-stats-row">
                       <div className="project-meta-icons">
-                        {typeof proj.stars === 'number' && <span>⭐ {proj.stars}</span>}
-                        {typeof proj.forks === 'number' && <span>🔱 {proj.forks}</span>}
+                        {typeof proj.stars === 'number' && <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><Star size={14} aria-hidden /> {proj.stars}<span className="sr-only"> stars</span></span>}
+                        {typeof proj.forks === 'number' && <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><GitFork size={14} aria-hidden /> {proj.forks}<span className="sr-only"> forks</span></span>}
                         {proj.sourceOrigin === 'tathastu_core' && (
                           <span title={proj.locallyEdited ? 'Imported from AI Tathastu, edited in Collaborate' : 'Imported from AI Tathastu'}>
                             {proj.locallyEdited ? 'AI Tathastu · edited' : 'AI Tathastu'}
@@ -890,7 +935,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   style={{ fontSize: '0.8rem', padding: '6px 12px' }}
                   onClick={onEditProfile}
                 >
-                  <Plus size={14} /> Manage Skills
+                  <Plus size={14} /> Edit skills
                 </button>
               )}
             </div>
@@ -899,7 +944,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div>No skills added yet.</div>
                 {isSelf && (
                   <button className="btn-primary" style={{ marginTop: 12, padding: '8px 16px', fontSize: '0.84rem' }} onClick={onEditProfile}>
-                    <Plus size={14} /> Add Technical Skills
+                    <Plus size={14} /> Add skills
                   </button>
                 )}
               </div>
@@ -920,7 +965,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="info-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0 }}>
-                Professional Experience ({member.experience.length})
+                Experience ({member.experience.length})
               </h3>
               {isSelf && (
                 <button
@@ -928,7 +973,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   style={{ fontSize: '0.8rem', padding: '6px 12px' }}
                   onClick={onEditProfile}
                 >
-                  <Plus size={14} /> Manage Experience
+                  <Plus size={14} /> Edit experience
                 </button>
               )}
             </div>
@@ -946,7 +991,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="info-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0 }}>
-                Academic Background ({member.education.length})
+                Education ({member.education.length})
               </h3>
               {isSelf && (
                 <button
@@ -954,7 +999,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   style={{ fontSize: '0.8rem', padding: '6px 12px' }}
                   onClick={onEditProfile}
                 >
-                  <Plus size={14} /> Manage Education
+                  <Plus size={14} /> Edit education
                 </button>
               )}
             </div>

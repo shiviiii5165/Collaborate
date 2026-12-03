@@ -661,6 +661,20 @@ export function buildServer(): FastifyInstance {
       throw err;
     }
     for (const field of PROTECTED_PROFILE_FIELDS) delete updates[field]; // belt and braces
+    // An uploaded photo/cover must be the profile owner's own finished image upload.
+    const imageSlots = (['avatar', 'banner'] as const).filter((slot) => `${slot}Url` in updates);
+    try {
+      for (const slot of imageSlots) {
+        const url = updates[`${slot}Url`];
+        if (url && Media.profileMediaId(url)) Media.resolveProfileImage(targetUserId, url, slot);
+        else if (typeof url === 'string' && url.startsWith(Media.PROFILE_MEDIA_PREFIX)) {
+          return reply.status(400).send({ error: 'That image is not available. Please upload it again.' });
+        }
+      }
+    } catch (err) {
+      if (err instanceof Media.MediaError) return reply.status(err.status).send({ error: err.message, code: err.code });
+      throw err;
+    }
     const updatedMember: MemberProfile = { ...existing, ...updates };
     if ('discoverable' in updates) {
       // An automatically created profile starts private; turning discovery on is the member's
@@ -674,6 +688,7 @@ export function buildServer(): FastifyInstance {
     applyLocalProfileEdit(updatedMember, sectionUpdates);
 
     await durableDb.saveMemberAsync(updatedMember);
+    for (const slot of imageSlots) Media.syncProfileMedia(targetUserId, slot, updatedMember[`${slot}Url`]);
     const self = toSelfMember(updatedMember);
     return reply.send({ success: true, member: self, profile: self });
   });
@@ -1597,6 +1612,18 @@ export function buildServer(): FastifyInstance {
     } catch (err) {
       if (err instanceof Media.MediaError) return reply.status(err.status).send({ error: err.code, message: err.message });
       console.error('[Media] Signing failed:', (err as any)?.name || 'error');
+      return reply.status(502).send({ error: 'MEDIA_STORAGE_ERROR', message: 'File storage is temporarily unavailable.' });
+    }
+  });
+  // Profile photos and covers: public like the member's name, but only attached profile images.
+  fastify.get('/api/profile-media/:id', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    try {
+      const r = await Media.profileImageUrl(req.params.id);
+      reply.header('Cache-Control', 'private, max-age=240');
+      reply.header('Referrer-Policy', 'no-referrer');
+      return reply.redirect(r.url, 302);
+    } catch (err) {
+      if (err instanceof Media.MediaError) return reply.status(err.status).send({ error: err.code, message: err.message });
       return reply.status(502).send({ error: 'MEDIA_STORAGE_ERROR', message: 'File storage is temporarily unavailable.' });
     }
   });

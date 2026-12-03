@@ -821,6 +821,7 @@ export default function CollaborateApp() {
                 isSelf={true}
                 onEditProfile={() => setIsEditProfileOpen(true)}
                 onOpenFederationSync={() => setIsFederationOpen(true)}
+                onProfileUpdated={(updated) => setCurrentUser(updated)}
                 postsSlot={<ProfilePosts currentUser={currentUser} authorId={currentUser.id} isSelf onViewProfile={handleViewProfile} />}
               />
             ) : (
