@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { ownImage, uploadProfileImage } from '@/lib/profile-image-upload';
+import React, { useState, useEffect } from 'react';
+import { ownImage, uploadProfileImage, saveProfileImage } from '@/lib/profile-image-upload';
+import { ProfileImageEditor } from './ProfileImageEditor';
 import {
   CheckCircle2,
   MapPin,
@@ -121,29 +122,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [activeTab, setActiveTab] = useState<'overview' | 'projects' | 'skills' | 'experience' | 'education' | 'achievements' | 'activity' | 'posts'>('overview');
   const [isSaved, setIsSaved] = useState(false);
   const [syncStatusText, setSyncStatusText] = useState<string | null>(null);
-  const [uploading, setUploading] = useState<'avatar' | 'banner' | null>(null);
-  const [imageError, setImageError] = useState<string | null>(null);
-  const coverInput = useRef<HTMLInputElement>(null);
-  const avatarInput = useRef<HTMLInputElement>(null);
+  const [editingImage, setEditingImage] = useState<'avatar' | 'banner' | null>(null);
   const cover = ownImage(member.bannerUrl);
   const avatar = ownImage(member.avatarUrl);
-
-  const onPickImage = async (e: React.ChangeEvent<HTMLInputElement>, slot: 'avatar' | 'banner') => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setImageError(null);
-    setUploading(slot);
-    try {
-      const updated = await uploadProfileImage(file, slot);
-      onProfileUpdated?.(updated);
-    } catch (err) {
-      setImageError(err instanceof Error ? err.message : 'Could not upload the image. Please try again.');
-    } finally {
-      setUploading(null);
-    }
-  };
-
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.search.includes('auth_success=true')) {
       setSyncStatusText('Profile updated from AI Tathastu');
@@ -214,21 +195,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   return (
     <div className="profile-card">
+      {isSelf && editingImage && (
+        <ProfileImageEditor
+          slot={editingImage}
+          currentUrl={editingImage === 'avatar' ? avatar : cover}
+          onClose={() => setEditingImage(null)}
+          onApply={async (file) => onProfileUpdated?.(await uploadProfileImage(file, editingImage))}
+          onDelete={async () => onProfileUpdated?.(await saveProfileImage(editingImage, null))}
+        />
+      )}
       {/* Cover image: the member's own upload, otherwise a calm neutral background. */}
       <div className={`pv-cover ${cover ? '' : 'pv-cover--empty'}`}>
         {cover && <img src={cover} alt="" className="pv-cover-img" />}
         {isSelf && (
           <>
-            <input ref={coverInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={(e) => onPickImage(e, 'banner')} />
+
             <button
               type="button"
               className="pv-icon-btn pv-cover-edit"
-              onClick={() => coverInput.current?.click()}
-              disabled={uploading !== null}
+              onClick={() => setEditingImage('banner')}
               aria-label={cover ? 'Change cover image' : 'Add cover image'}
               title={cover ? 'Change cover image' : 'Add cover image'}
             >
-              {uploading === 'banner' ? <span className="pv-spinner" aria-hidden /> : <Pencil size={16} />}
+              <Pencil size={16} />
             </button>
           </>
         )}
@@ -246,16 +235,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
             {isSelf && (
               <>
-                <input ref={avatarInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={(e) => onPickImage(e, 'avatar')} />
+
                 <button
                   type="button"
                   className="pv-avatar-edit"
-                  onClick={() => avatarInput.current?.click()}
-                  disabled={uploading !== null}
+                  onClick={() => setEditingImage('avatar')}
                   aria-label={avatar ? 'Change profile photo' : 'Add profile photo'}
                   title={avatar ? 'Change profile photo' : 'Add profile photo'}
                 >
-                  {uploading === 'avatar' ? <span className="pv-spinner" aria-hidden /> : <Camera size={16} />}
+                  <Camera size={16} />
                 </button>
               </>
             )}
@@ -342,7 +330,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             Add a headline, for example &ldquo;Computer Science student at your university&rdquo;
           </button>
         ) : null}
-        {imageError && <p className="pv-error" role="alert">{imageError}</p>}
         {isSelf && syncStatusText && <p className="pv-status" role="status">{syncStatusText}</p>}
 
         {/* Badges Pill Row */}

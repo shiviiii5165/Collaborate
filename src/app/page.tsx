@@ -7,6 +7,7 @@ import { RightRail } from '@/components/RightRail';
 import { ProfileView } from '@/components/ProfileView';
 import { PeopleDiscoverView } from '@/components/PeopleDiscoverView';
 import { ConnectionsView } from '@/components/ConnectionsView';
+import { AnalyticsView } from '@/components/AnalyticsView';
 import { MessagesView } from '@/components/MessagesView';
 import { AdminConsoleView } from '@/components/AdminConsoleView';
 import { TathastuFederationModal } from '@/components/TathastuFederationModal';
@@ -937,6 +938,11 @@ export default function CollaborateApp() {
 
           {/* View Tab: Admin Console */}
           {currentTab === 'admin' && <AdminConsoleView />}
+
+          {/* View Tab: Analytics */}
+          {currentTab === 'analytics' && currentUser && (
+            <AnalyticsView onEditProfile={() => setIsEditProfileOpen(true)} onNavigate={(tab) => setCurrentTab(tab)} />
+          )}
 
           {/* View Tab: Notifications */}
           {currentTab === 'notifications' && (

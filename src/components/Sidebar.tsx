@@ -118,47 +118,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (item.isComingSoon) {
       setInfoModal({
         title: item.label,
-        desc: `${item.label} will be activated in an upcoming release upon Core federation. Active beta modules currently include Home, My Profile, Discover People, Connections, Messages, Saved, and Analytics.`,
+        desc: `${item.label} is coming soon. We'll let you know when it's ready.`,
         icon: item.icon,
-      });
-      return;
-    }
-
-    if (item.isAnalytics) {
-      if (!currentUser) {
-        setInfoModal({
-          title: 'Authentic Network Metrics',
-          desc: 'Please sign in to view your authentic profile and network metrics.',
-          icon: BarChart2,
-        });
-        return;
-      }
-      try {
-        const res = await fetch('/api/stats');
-        const data = await res.json();
-        if (data.stats) {
-          const s = data.stats;
-          setInfoModal({
-            title: 'Authentic Network Metrics',
-            desc: `Measured Profile Metrics:
-• Published Projects: ${s.publishedProjects}
-• Listed Skills: ${s.listedSkills}
-• Accepted Connections: ${s.connectionsCount}
-• Daily Profile Views: ${s.dailyViewsUsed} used (${s.dailyViewsRemaining} remaining)
-• Inbound Profile Views: ${s.totalReceivedViews} legitimate peer views recorded
-• Membership Tier: ${s.plan === 'premium' ? 'Premium Unlimited' : 'Free Tier'}
-• Verification Status: ${s.isVerified ? `Admin Verified (${s.verifiedCategory || 'Identity'})` : 'Standard Member'}
-
-Privacy Safeguard: In accordance with student & member privacy protections, individual viewer identities are kept strictly anonymous.`,
-            icon: BarChart2,
-          });
-          return;
-        }
-      } catch {}
-      setInfoModal({
-        title: 'Authentic Profile Analytics',
-        desc: `Network Verified Metrics: ${currentUser.projects?.length || 0} projects published, ${currentUser.skills?.length || 0} skills listed. Tier: ${currentUser.plan === 'premium' ? 'Premium' : 'Free'}.`,
-        icon: BarChart2,
       });
       return;
     }
@@ -170,7 +131,7 @@ Privacy Safeguard: In accordance with student & member privacy protections, indi
   };
 
   const isItemActive = (item: NavItemConfig) => {
-    if (item.isComingSoon || item.isAnalytics) return false;
+    if (item.isComingSoon) return false;
     return currentTab === item.id;
   };
 

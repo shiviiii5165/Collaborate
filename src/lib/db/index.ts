@@ -1976,7 +1976,48 @@ export class DurableCollaborateDatabase {
       (e) => e.targetId === userId && e.viewerId !== userId
     ).length;
 
+    // Profile views by day for the last 30 days (distinct viewers per day, never the member themselves).
+    const DAY = 86_400_000;
+    const now = Date.now();
+    const dayKeys = Array.from({ length: 30 }, (_, i) => new Date(now - (29 - i) * DAY).toISOString().slice(0, 10));
+    const viewersByDay = new Map<string, Set<string>>(dayKeys.map((k) => [k, new Set()]));
+    for (const e of this.state.profileViewLedger) {
+      if (e.targetId !== userId || e.viewerId === userId) continue;
+      const k = (e.viewedAt || '').slice(0, 10) || e.dateKey;
+      viewersByDay.get(k)?.add(e.viewerId);
+    }
+    const viewsByDay = dayKeys.map((date) => ({ date, views: viewersByDay.get(date)!.size }));
+    const sum = (n: number) => viewsByDay.slice(-n).reduce((a, d) => a + d.views, 0);
+
+    // Posts and the engagement they received (others' likes and comments only).
+    const social = this.getSocialState() as any;
+    const myPosts = Object.values(social.posts || {}).filter((p: any) => p.authorId === userId && !p.deletedAt && !p.moderation) as any[];
+    const postIds = new Set(myPosts.map((p) => p.id));
+    const likesReceived = Object.values(social.postLikes || {}).filter((l: any) => postIds.has(l.postId) && l.userId !== userId).length;
+    const commentsReceived = Object.values(social.postComments || {}).filter((c: any) => postIds.has(c.postId) && c.authorId !== userId && !c.deletedAt).length;
+    let pendingInvitations = 0;
+    for (const conn of Object.values(this.state.connections)) {
+      if (conn.status === 'request_sent' && conn.recipientId === userId) pendingInvitations++;
+    }
+
     return {
+      viewsByDay,
+      viewsLast7Days: sum(7),
+      viewsLast30Days: sum(30),
+      viewsPrevious7Days: viewsByDay.slice(-14, -7).reduce((a, d) => a + d.views, 0),
+      postsCount: myPosts.length,
+      likesReceived,
+      commentsReceived,
+      pendingInvitations,
+      profileCompleteness: {
+        photo: Boolean(member?.avatarUrl && !/^\/images\//.test(member.avatarUrl)),
+        headline: Boolean(member?.headline?.trim()),
+        about: Boolean(member?.about?.trim()),
+        skills: listedSkills >= 5,
+        projects: publishedProjects > 0,
+        education: (member?.education?.length || 0) > 0,
+        experience: (member?.experience?.length || 0) > 0,
+      },
       fullName: member?.fullName || 'Member',
       headline: member?.headline || '',
       publishedProjects,
