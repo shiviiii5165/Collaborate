@@ -71,11 +71,11 @@ await test('migrate.js TLS: Neon uses the system trust store (no Supabase CA pin
   assert.strictEqual(sslFor('postgresql://u:p@localhost:5432/db'), false);
 });
 
-await test('migrate.js applies 001..003 in numeric order and is idempotent', async () => {
-  assert.deepStrictEqual(migrationFiles(), ['001_initial_schema.sql', '002_tathastu_integration.sql', '003_durable_documents.sql']);
+await test('migrate.js applies 001..004 in numeric order and is idempotent', async () => {
+  assert.deepStrictEqual(migrationFiles(), ['001_initial_schema.sql', '002_tathastu_integration.sql', '003_durable_documents.sql', '004_fk_indexes.sql']);
   const { pg, pool } = await migrated();
   const again = await applyMigrations(pool, () => undefined);
-  assert.strictEqual(again.length, 3, 're-run succeeds');
+  assert.strictEqual(again.length, 4, 're-run succeeds');
   await pg.close();
 });
 
