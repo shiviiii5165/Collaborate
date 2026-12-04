@@ -9,7 +9,7 @@ import {
   Bell,
   ShieldCheck,
   Sparkles,
-  LogIn,
+  LogOut,
 } from 'lucide-react';
 import { MemberProfile } from '@/lib/types';
 
@@ -24,6 +24,8 @@ interface HeaderProps {
   onOpenFederationModal: () => void;
   /** Opens sign-in / switch account / SSO. */
   onOpenAuth?: () => void;
+  /** Ends the session (POST /api/auth/logout). */
+  onSignOut?: () => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
 }
@@ -38,6 +40,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenUpgradeModal,
   onOpenFederationModal,
   onOpenAuth,
+  onSignOut,
   searchQuery,
   onSearchChange,
 }) => {
@@ -189,10 +192,10 @@ export const Header: React.FC<HeaderProps> = ({
           <Bell size={20} />
         </button>
 
-        {/* Switch account / SSO (moved here from the removed identity banner) */}
-        {currentUser && onOpenAuth && (
-          <button className="nav-icon-btn" title="Switch account / SSO" aria-label="Switch account or sign in with SSO" onClick={onOpenAuth}>
-            <LogIn size={20} />
+        {/* Sign out */}
+        {currentUser && onSignOut && (
+          <button className="nav-icon-btn" title="Sign out" aria-label="Sign out" onClick={onSignOut}>
+            <LogOut size={20} />
           </button>
         )}
 

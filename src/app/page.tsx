@@ -353,6 +353,16 @@ export default function CollaborateApp() {
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
 
+  const handleSignOut = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', cache: 'no-store' });
+    } catch {
+      // Even if the request fails, drop the local session view.
+    }
+    // Full reload clears all in-memory state (feeds, chats, SSE) and lands on the sign-in portal.
+    window.location.replace('/');
+  };
+
   const handleTathastuSso = () => {
     if (ssoRedirecting) return;
     setPortalError('');
@@ -760,6 +770,7 @@ export default function CollaborateApp() {
           onOpenUpgradeModal={() => setIsUpgradeOpen(true)}
           onOpenFederationModal={() => setIsFederationOpen(true)}
           onOpenAuth={() => setIsAuthOpen(true)}
+          onSignOut={handleSignOut}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
         />
