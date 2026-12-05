@@ -1,6 +1,11 @@
 import type { Metadata } from 'next';
 import './globals.css';
 
+// Render pages per request so Next can stamp the proxy's per-request CSP nonce on its scripts
+// (src/proxy.ts). A prerendered page is built before any request exists and would carry no nonce.
+// Only the small HTML shell is affected; JS, CSS and fonts stay immutable and CDN-cached.
+export const dynamic = 'force-dynamic';
+
 export const metadata: Metadata = {
   title: 'Collaborate. by AI Tathastu — Independent Professional Networking',
   description:

@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  poweredByHeader: false,
   reactStrictMode: true,
   // No next/image remote sources: the app renders avatars with plain <img>. A `hostname: '**'`
   // pattern made /_next/image an open proxy that fetched and resized any HTTPS image.
@@ -11,7 +12,8 @@ const nextConfig = {
     return [];
   },
   // Baseline browser protections (nothing frames Collaborate; AI Tathastu and Avsar send the same set).
-  // A full script CSP is not set here: it needs nonces for Next's inline runtime and is a separate change.
+  // The enforced CSP below is the baseline for every response (API included). Pages also get the strict
+  // per-request nonce policy from src/proxy.ts: report-only in production, enforced on previews.
   async headers() {
     return [
       {
@@ -24,6 +26,12 @@ const nextConfig = {
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=()' },
           { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
         ],
+      },
+      {
+        // Vercel's CDN adds `Access-Control-Allow-Origin: *` to pages and assets. Nothing reads them
+        // cross-origin, so pin them to our own origin (as AI Tathastu does). /api sets its own CORS.
+        source: '/((?!api/).*)',
+        headers: [{ key: 'Access-Control-Allow-Origin', value: 'https://collaborate.aitathastu.com' }],
       },
       {
         // Personal data must never sit in a shared or browser cache.

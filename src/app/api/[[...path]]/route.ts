@@ -52,6 +52,15 @@ function getValidatedBackendBaseUrl(): string {
     );
   }
 
+  // Session cookies and personal data cross this hop: never send them in clear text in production.
+  // Loopback is exempt (it never leaves the machine; the production-mode gateway tests use it).
+  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname);
+  if (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:' && !loopback) {
+    throw new GatewayConfigError(
+      'Insecure environment variable: COLLABORATE_BACKEND_URL must use https:// in production.'
+    );
+  }
+
   if (parsed.username || parsed.password) {
     throw new GatewayConfigError(
       'Malformed environment variable: COLLABORATE_BACKEND_URL must not contain embedded user credentials.'
@@ -77,6 +86,9 @@ const STRIP_RESPONSE_HEADERS = new Set([
   'content-encoding',
   'content-length',
   'set-cookie',
+  // The backend's HSTS (no includeSubDomains) would replace next.config.mjs's on every /api response;
+  // the public edge owns HSTS for collaborate.aitathastu.com.
+  'strict-transport-security',
   ...HOP_BY_HOP_HEADERS,
 ]);
 
