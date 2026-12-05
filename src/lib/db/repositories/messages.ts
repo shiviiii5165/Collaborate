@@ -2,6 +2,19 @@ import { DirectMessage, Conversation } from '@/lib/types';
 import { queryNeon, withNeonTransaction, isNeonConfigured, assertDatabaseAvailable } from '../neon';
 import { ConnectionsRepository } from './connections';
 import crypto from 'crypto';
+import { conversationRowAad, messageRowAad, openField, sealField } from '@/lib/security/field-crypto';
+
+function toMessage(r: any): DirectMessage {
+  return {
+    id: r.id,
+    conversationId: r.conversation_id,
+    senderId: r.sender_id,
+    recipientId: r.recipient_id,
+    content: openField(r.content, messageRowAad(r.id)),
+    timestamp: new Date(r.created_at).toISOString(),
+    status: r.status as any,
+  };
+}
 
 export class MessagesRepository {
   public static async sendMessage(
@@ -38,7 +51,7 @@ export class MessagesRepository {
              last_message_sender = EXCLUDED.last_message_sender,
              updated_at = CURRENT_TIMESTAMP
            RETURNING id`,
-          [`conv_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, p1, p2, content, senderId]
+          [`conv_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, p1, p2, sealField(content, conversationRowAad(p1, p2)), senderId]
         );
         const convId = convInsertRes.rows[0].id;
 
@@ -48,19 +61,11 @@ export class MessagesRepository {
           `INSERT INTO direct_messages (id, conversation_id, sender_id, recipient_id, content, status, created_at)
            VALUES ($1, $2, $3, $4, $5, 'delivered', CURRENT_TIMESTAMP)
            RETURNING *`,
-          [msgId, convId, senderId, recipientId, content]
+          [msgId, convId, senderId, recipientId, sealField(content, messageRowAad(msgId))]
         );
 
-        const r = msgRes.rows[0];
-        return {
-          id: r.id,
-          conversationId: r.conversation_id,
-          senderId: r.sender_id,
-          recipientId: r.recipient_id,
-          content: r.content,
-          timestamp: new Date(r.created_at).toISOString(),
-          status: r.status as any,
-        };
+        return toMessage(msgRes.rows[0]);
+
       });
     }
 
@@ -74,15 +79,8 @@ export class MessagesRepository {
         `SELECT * FROM direct_messages WHERE conversation_id = $1 ORDER BY created_at ASC`,
         [conversationId]
       );
-      return rows.map((r) => ({
-        id: r.id,
-        conversationId: r.conversation_id,
-        senderId: r.sender_id,
-        recipientId: r.recipient_id,
-        content: r.content,
-        timestamp: new Date(r.created_at).toISOString(),
-        status: r.status as any,
-      }));
+      return rows.map(toMessage);
+
     }
     assertDatabaseAvailable();
     return [];
@@ -97,15 +95,8 @@ export class MessagesRepository {
         `SELECT * FROM direct_messages WHERE recipient_id = $1 AND id > $2 ORDER BY created_at ASC`,
         [recipientId, lastEventId]
       );
-      return rows.map((r) => ({
-        id: r.id,
-        conversationId: r.conversation_id,
-        senderId: r.sender_id,
-        recipientId: r.recipient_id,
-        content: r.content,
-        timestamp: new Date(r.created_at).toISOString(),
-        status: r.status as any,
-      }));
+      return rows.map(toMessage);
+
     }
     assertDatabaseAvailable();
     return [];
@@ -120,15 +111,8 @@ export class MessagesRepository {
         `SELECT * FROM direct_messages WHERE recipient_id = $1 AND created_at > $2 ORDER BY created_at ASC`,
         [recipientId, sinceTimestamp]
       );
-      return rows.map((r) => ({
-        id: r.id,
-        conversationId: r.conversation_id,
-        senderId: r.sender_id,
-        recipientId: r.recipient_id,
-        content: r.content,
-        timestamp: new Date(r.created_at).toISOString(),
-        status: r.status as any,
-      }));
+      return rows.map(toMessage);
+
     }
     assertDatabaseAvailable();
     return [];

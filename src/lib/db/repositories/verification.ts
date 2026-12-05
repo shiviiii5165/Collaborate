@@ -1,6 +1,7 @@
 import { VerificationRequest, VerificationAuditLog } from '@/lib/types';
 import { queryNeon, withNeonTransaction, isNeonConfigured, assertDatabaseAvailable } from '../neon';
 import crypto from 'crypto';
+import { auditNotesAad, openField, sealField, verificationNotesAad } from '@/lib/security/field-crypto';
 
 export class VerificationRepository {
   public static async recordDecision(
@@ -31,7 +32,7 @@ export class VerificationRepository {
           `UPDATE verification_requests 
            SET status = $1, reviewer_notes = $2, reviewed_by = $3, reviewed_at = CURRENT_TIMESTAMP 
            WHERE id = $4`,
-          [decision, notes, reviewerId, requestId]
+          [decision, sealField(notes, verificationNotesAad(requestId)), reviewerId, requestId]
         );
 
         // If approved, update member badge
@@ -50,7 +51,7 @@ export class VerificationRepository {
           `INSERT INTO verification_audit_logs (id, request_id, member_id, action, reviewer, category, notes, timestamp)
            VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)
            RETURNING *`,
-          [auditId, requestId, reqRow.member_id, decision, reviewerId, reqRow.category, notes]
+          [auditId, requestId, reqRow.member_id, decision, reviewerId, reqRow.category, sealField(notes, auditNotesAad(auditId))]
         );
 
         const a = auditRes.rows[0];
@@ -61,7 +62,7 @@ export class VerificationRepository {
           action: a.action as any,
           reviewer: a.reviewer,
           category: a.category,
-          notes: a.notes,
+          notes: openField(a.notes, auditNotesAad(a.id)),
           timestamp: new Date(a.timestamp).toISOString(),
         };
 
@@ -106,7 +107,7 @@ export class VerificationRepository {
           `INSERT INTO verification_audit_logs (id, request_id, member_id, action, reviewer, category, notes, timestamp)
            VALUES ($1, 'revocation', $2, 'revoked', $3, 'identity', $4, CURRENT_TIMESTAMP)
            RETURNING *`,
-          [auditId, memberId, reviewerId, notes]
+          [auditId, memberId, reviewerId, sealField(notes, auditNotesAad(auditId))]
         );
 
         const a = auditRes.rows[0];
@@ -117,7 +118,7 @@ export class VerificationRepository {
           action: a.action as any,
           reviewer: a.reviewer,
           category: a.category,
-          notes: a.notes,
+          notes: openField(a.notes, auditNotesAad(a.id)),
           timestamp: new Date(a.timestamp).toISOString(),
         };
       });

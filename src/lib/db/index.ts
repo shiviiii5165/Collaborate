@@ -13,6 +13,7 @@ import {
   PublicProfileViewDay,
 } from '@/lib/types';
 import { assertDatabaseAvailable, isNeonConfigured, getNeonPool } from './neon';
+import { openDocument, sealDocumentJson } from '../security/field-crypto';
 import { applyDocument, docKey, emptyDocumentState, ensureSocialState, enumerateDocuments, splitKey, type DocKey } from './documents';
 import { MembersRepository } from './repositories/members';
 import { ConnectionsRepository } from './repositories/connections';
@@ -247,7 +248,7 @@ export class DurableCollaborateDatabase {
       const key = docKey(r.collection, r.id);
       this.revs.set(key, rev);
       if (r.doc === null || r.doc === undefined) continue;
-      const doc = typeof r.doc === 'string' ? JSON.parse(r.doc) : r.doc;
+      const doc = openDocument(r.collection, r.id, typeof r.doc === 'string' ? JSON.parse(r.doc) : r.doc);
       applyDocument(fresh, r.collection, r.id, doc);
       this.persisted.set(key, JSON.stringify(doc));
     }
@@ -279,7 +280,7 @@ export class DurableCollaborateDatabase {
       // A document this instance changed but has not flushed keeps its local version; the
       // flush will detect the conflict (its base revision is now behind) and reject it.
       if (current && current.get(key) !== this.persisted.get(key)) continue;
-      const doc = r.doc === null || r.doc === undefined ? null : typeof r.doc === 'string' ? JSON.parse(r.doc) : r.doc;
+      const doc = r.doc === null || r.doc === undefined ? null : openDocument(r.collection, r.id, typeof r.doc === 'string' ? JSON.parse(r.doc) : r.doc);
       applyDocument(this.state, r.collection, r.id, doc);
       this.revs.set(key, rev);
       if (doc === null) this.persisted.delete(key);
@@ -354,18 +355,21 @@ export class DurableCollaborateDatabase {
       for (const { key, json } of changes) {
         const [collection, id] = splitKey(key);
         const base = this.revs.get(key);
+        // Private fields are encrypted only on the way to the database. `persisted` keeps the plaintext
+        // JSON, so change detection is not defeated by the random IV.
+        const stored = sealDocumentJson(collection, id, json);
         const res =
           base === undefined
             ? await client.query(
                 `INSERT INTO collaborate_documents (collection, id, doc, rev, updated_at)
                  VALUES ($1, $2, $3::jsonb, nextval('collaborate_doc_rev_seq'), now())
                  ON CONFLICT (collection, id) DO NOTHING RETURNING rev`,
-                [collection, id, json]
+                [collection, id, stored]
               )
             : await client.query(
                 `UPDATE collaborate_documents SET doc = $3::jsonb, rev = nextval('collaborate_doc_rev_seq'), updated_at = now()
                  WHERE collection = $1 AND id = $2 AND rev = $4 RETURNING rev`,
-                [collection, id, json, base]
+                [collection, id, stored, base]
               );
         if (!res.rows || res.rows.length === 0) conflicts.push(key);
         else written.push({ key, json, rev: Number(res.rows[0].rev) });
@@ -409,7 +413,7 @@ export class DurableCollaborateDatabase {
       const [collection, id] = splitKey(key);
       const res = await this.pool.query('SELECT doc, rev FROM collaborate_documents WHERE collection = $1 AND id = $2', [collection, id]);
       const row = res.rows?.[0];
-      const doc = !row || row.doc === null ? null : typeof row.doc === 'string' ? JSON.parse(row.doc) : row.doc;
+      const doc = !row || row.doc === null ? null : openDocument(collection, id, typeof row.doc === 'string' ? JSON.parse(row.doc) : row.doc);
       applyDocument(this.state, collection, id, doc);
       if (row) this.revs.set(key, Number(row.rev));
       else this.revs.delete(key);
