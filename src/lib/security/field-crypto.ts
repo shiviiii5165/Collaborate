@@ -1,107 +1,137 @@
 /**
  * AES-256-GCM encryption for private text fields stored in Postgres (direct messages and the
- * conversation preview). Same construction as AI Tathastu's connector token sealing
- * (dev/ai-tathastu src/lib/connectors/crypto.ts): Node's built-in AES-GCM, a fresh random 12-byte IV
- * per value, a 16-byte tag, a version byte, and AAD that binds the ciphertext to the row and field it
- * belongs to, so a ciphertext copied onto another message or field fails to decrypt.
+ * conversation preview). Node's built-in AES-GCM; same construction as Connect's fieldcrypto package.
  *
  * Stored form (a JSON string, so it fits TEXT and JSONB unchanged):
- *   "enc:v1:" + base64( 0x01 | iv(12) | ciphertext | tag(16) )
+ *   "enc:v1:" + base64( 0x01 | kid(4) | iv(12) | ciphertext | tag(16) )
+ *   kid = first 4 bytes of SHA-256("collaborate-fieldcrypto-kid\0" || key): selects the key on decryption.
+ *   AAD = the row and field the value belongs to: a ciphertext moved elsewhere does not decrypt.
  *
- * Key: COLLABORATE_DATA_KEY, base64 of exactly 32 random bytes (`openssl rand -base64 32`).
- * COLLABORATE_DATA_KEY_PREVIOUS (optional) is tried for decryption only, for key rotation.
+ * IVs are random 96-bit values. NIST SP 800-38D caps random IVs at 2^32 encryptions per key, far above
+ * message volume; rotating the key (COLLABORATE_DATA_KEY_PREVIOUS) resets the count.
  *
- * Rollout: with no key configured, values are written as plaintext (one warning is logged) so a
- * deploy without the variable keeps working; plaintext already stored is always readable. Reading
- * an encrypted value without the key throws: data is never silently dropped or shown as ciphertext.
+ * Keys: COLLABORATE_DATA_KEY = base64 of exactly 32 random bytes; COLLABORATE_DATA_KEY_PREVIOUS (optional)
+ * is decrypt-only, for rotation.
+ *
+ * Fail-closed: when NODE_ENV=production a missing or malformed key makes every private write throw, so
+ * nothing is ever stored in plaintext; the request fails instead. Outside production, without a key,
+ * values are written as plaintext with a warning (local development). Legacy plaintext (no "enc:" prefix)
+ * is always readable; a value with the prefix that does not authenticate throws and is never shown.
  */
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
 const PREFIX = 'enc:v1:';
 const VERSION = 0x01;
+const KID_BYTES = 4;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-export class FieldCryptoError extends Error {}
-
-function parseKey(raw: string | undefined, name: string): Buffer | null {
-  if (!raw) return null;
-  const key = Buffer.from(raw, 'base64');
-  if (key.length !== 32) throw new FieldCryptoError(`${name} must be base64 of exactly 32 bytes`);
-  return key;
+export class FieldCryptoError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FieldCryptoError';
+  }
 }
 
-let warned = false;
-function keys(): { current: Buffer | null; all: Buffer[] } {
+interface Key {
+  id: Buffer;
+  key: Buffer;
+}
+
+function parseKey(raw: string | undefined, name: string): Key | null {
+  if (!raw) return null;
+  const key = Buffer.from(raw.trim(), 'base64');
+  if (key.length !== 32 || key.toString('base64') !== raw.trim()) {
+    throw new FieldCryptoError(`${name} must be base64 of exactly 32 bytes`);
+  }
+  const id = createHash('sha256').update('collaborate-fieldcrypto-kid\0').update(key).digest().subarray(0, KID_BYTES);
+  return { id, key };
+}
+
+const production = () => process.env.NODE_ENV === 'production';
+
+function keys(): { current: Key | null; all: Key[] } {
   const current = parseKey(process.env.COLLABORATE_DATA_KEY, 'COLLABORATE_DATA_KEY');
   const previous = parseKey(process.env.COLLABORATE_DATA_KEY_PREVIOUS, 'COLLABORATE_DATA_KEY_PREVIOUS');
-  return { current, all: [current, previous].filter((k): k is Buffer => k !== null) };
+  return { current, all: [current, previous].filter((k): k is Key => k !== null) };
 }
 
+/** True for values in (or claiming) the encrypted form. */
 export function isEncrypted(value: unknown): value is string {
-  return typeof value === 'string' && value.startsWith(PREFIX);
+  return typeof value === 'string' && value.startsWith('enc:');
 }
 
 export function encryptionConfigured(): boolean {
   return keys().current !== null;
 }
 
-/** Encrypts `plaintext` for the field named by `aad`. Already-encrypted values are returned unchanged. */
+/** Hex id of the current key, for logs and runbooks ('' without a key). Never the key itself. */
+export function currentKeyId(): string {
+  return keys().current?.id.toString('hex') ?? '';
+}
+
+let warned = false;
+
+/** Encrypts `plaintext` for the field named by `aad`. Throws in production without a valid key. */
 export function sealField(plaintext: string, aad: string): string {
-  if (isEncrypted(plaintext)) return plaintext;
   const { current } = keys();
   if (!current) {
+    if (production()) throw new FieldCryptoError('COLLABORATE_DATA_KEY is not set: refusing to store private text unencrypted');
+    // Text that merely looks like ciphertext would later be unreadable: refuse instead of storing it.
+    if (isEncrypted(plaintext)) throw new FieldCryptoError('cannot store this value without COLLABORATE_DATA_KEY');
     if (!warned) {
       warned = true;
-      console.warn('[field-crypto] COLLABORATE_DATA_KEY is not set: private message text is stored unencrypted.');
+      console.warn('[field-crypto] COLLABORATE_DATA_KEY is not set (non-production): private message text is stored unencrypted.');
     }
     return plaintext;
   }
   const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv('aes-256-gcm', current, iv);
+  const cipher = createCipheriv('aes-256-gcm', current.key, iv);
   cipher.setAAD(Buffer.from(aad, 'utf8'));
   const body = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  return PREFIX + Buffer.concat([Buffer.from([VERSION]), iv, body, cipher.getAuthTag()]).toString('base64');
+  return PREFIX + Buffer.concat([Buffer.from([VERSION]), current.id, iv, body, cipher.getAuthTag()]).toString('base64');
 }
 
-/** Decrypts a value written by sealField. Legacy plaintext is returned as is. */
+/** Decrypts a value written by sealField. Legacy plaintext is returned as is; anything else throws. */
 export function openField(value: string, aad: string): string {
   if (!isEncrypted(value)) return value;
-  const blob = Buffer.from(value.slice(PREFIX.length), 'base64');
-  if (blob.length < 1 + IV_BYTES + TAG_BYTES || blob[0] !== VERSION) {
+  if (!value.startsWith(PREFIX)) throw new FieldCryptoError('unsupported encrypted field format');
+  const b64 = value.slice(PREFIX.length);
+  const blob = Buffer.from(b64, 'base64');
+  if (blob.toString('base64') !== b64 || blob.length < 1 + KID_BYTES + IV_BYTES + TAG_BYTES || blob[0] !== VERSION) {
     throw new FieldCryptoError('unsupported encrypted field format');
   }
-  const iv = blob.subarray(1, 1 + IV_BYTES);
+  const kid = blob.subarray(1, 1 + KID_BYTES);
+  const iv = blob.subarray(1 + KID_BYTES, 1 + KID_BYTES + IV_BYTES);
   const tag = blob.subarray(blob.length - TAG_BYTES);
-  const body = blob.subarray(1 + IV_BYTES, blob.length - TAG_BYTES);
+  const body = blob.subarray(1 + KID_BYTES + IV_BYTES, blob.length - TAG_BYTES);
   const { all } = keys();
   if (all.length === 0) throw new FieldCryptoError('encrypted field found but COLLABORATE_DATA_KEY is not set');
-  for (const key of all) {
-    try {
-      const decipher = createDecipheriv('aes-256-gcm', key, iv);
-      decipher.setAAD(Buffer.from(aad, 'utf8'));
-      decipher.setAuthTag(tag);
-      return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8');
-    } catch {
-      // wrong key or tampered: try the next key
-    }
+  const k = all.find((x) => x.id.equals(kid));
+  if (!k) throw new FieldCryptoError('encrypted field uses a key that is not configured');
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', k.key, iv, { authTagLength: TAG_BYTES });
+    decipher.setAAD(Buffer.from(aad, 'utf8'));
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8');
+  } catch {
+    throw new FieldCryptoError('encrypted field failed authentication (wrong key, tampered, or moved)');
   }
-  throw new FieldCryptoError('encrypted field failed authentication (wrong key, tampered, or moved)');
 }
 
 // ─── Document-store fields ───────────────────────────────────────────────────────────────────────
 // collaborate_documents rows: message.content and conversation.lastMessage.content.
 
-const docAad = (collection: string, id: string, field: string) => `collaborate:${collection}:${id}:${field}`;
+export const documentAad = (collection: string, id: string, field: string) => `collaborate:${collection}:${id}:${field}`;
 
 /** The JSON to store for a document: private fields sealed. `json` is the plaintext serialization. */
 export function sealDocumentJson(collection: string, id: string, json: string | null): string | null {
   if (json === null || (collection !== 'message' && collection !== 'conversation')) return json;
   const doc = JSON.parse(json);
   if (collection === 'message' && typeof doc.content === 'string') {
-    doc.content = sealField(doc.content, docAad(collection, id, 'content'));
+    doc.content = sealField(doc.content, documentAad(collection, id, 'content'));
   } else if (collection === 'conversation' && typeof doc.lastMessage?.content === 'string') {
-    doc.lastMessage.content = sealField(doc.lastMessage.content, docAad(collection, id, 'lastMessage.content'));
+    doc.lastMessage.content = sealField(doc.lastMessage.content, documentAad(collection, id, 'lastMessage.content'));
   }
   return JSON.stringify(doc);
 }
@@ -111,9 +141,9 @@ export function openDocument<T>(collection: string, id: string, doc: T): T {
   const d = doc as any;
   if (!d) return doc;
   if (collection === 'message' && isEncrypted(d.content)) {
-    d.content = openField(d.content, docAad(collection, id, 'content'));
+    d.content = openField(d.content, documentAad(collection, id, 'content'));
   } else if (collection === 'conversation' && isEncrypted(d.lastMessage?.content)) {
-    d.lastMessage.content = openField(d.lastMessage.content, docAad(collection, id, 'lastMessage.content'));
+    d.lastMessage.content = openField(d.lastMessage.content, documentAad(collection, id, 'lastMessage.content'));
   }
   return doc;
 }

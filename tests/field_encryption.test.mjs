@@ -100,13 +100,57 @@ await test('round trip; fresh IV per value; AAD binds row and field; tamper dete
   raw[20] ^= 1;
   assert.throws(() => fc.openField('enc:v1:' + raw.toString('base64'), 'aad:1'), fc.FieldCryptoError, 'tampered');
   assert.strictEqual(fc.openField('legacy plaintext', 'aad:1'), 'legacy plaintext', 'legacy readable');
-  assert.strictEqual(fc.sealField(a, 'aad:1'), a, 'not double-encrypted');
+  const tag = Buffer.from(a.slice(7), 'base64');
+  tag[tag.length - 1] ^= 1;
+  assert.throws(() => fc.openField('enc:v1:' + tag.toString('base64'), 'aad:1'), fc.FieldCryptoError, 'bad tag');
+  for (const corrupt of ['enc:v1:', 'enc:v1:!!!', 'enc:v9:AAAA', 'enc:v1:' + Buffer.from([9, 1, 2]).toString('base64')]) {
+    assert.throws(() => fc.openField(corrupt, 'aad:1'), fc.FieldCryptoError, `corrupt ${corrupt} is never plaintext`);
+  }
+  // User text that looks like ciphertext is encrypted like any other text and comes back unchanged.
+  assert.strictEqual(fc.openField(fc.sealField('enc:v1:hello', 'aad:1'), 'aad:1'), 'enc:v1:hello');
+  // Key id is embedded and stable per key.
+  assert.strictEqual(fc.currentKeyId().length, 8);
+  assert.strictEqual(Buffer.from(a.slice(7), 'base64').subarray(1, 5).toString('hex'), fc.currentKeyId());
+});
+
+await test('random IVs do not repeat (20,000 encryptions)', () => {
+  const seen = new Set();
+  for (let i = 0; i < 20000; i++) {
+    const iv = Buffer.from(fc.sealField('x', 'a').slice(7), 'base64').subarray(5, 17).toString('hex');
+    assert.ok(!seen.has(iv), 'IV repeated');
+    seen.add(iv);
+  }
+});
+
+await test('production fails closed: no key or a bad key refuses to store private text', () => {
+  const env = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    withKeys(undefined, undefined, () => {
+      assert.throws(() => fc.sealField('secret', 'a'), /refusing to store private text unencrypted/);
+      assert.throws(() => fc.sealDocumentJson('message', 'm1', JSON.stringify({ id: 'm1', content: 'secret' })), fc.FieldCryptoError);
+      // Non-private collections are untouched.
+      assert.strictEqual(fc.sealDocumentJson('member', 'u1', '{"id":"u1"}'), '{"id":"u1"}');
+    });
+    withKeys('short', undefined, () => assert.throws(() => fc.sealField('secret', 'a'), /32 bytes/));
+    assert.ok(fc.sealField('secret', 'a').startsWith('enc:v1:'), 'with the key, production encrypts');
+  } finally {
+    process.env.NODE_ENV = env;
+  }
+  // Outside production without a key: plaintext (development), but never text that looks like ciphertext.
+  withKeys(undefined, undefined, () => {
+    assert.strictEqual(fc.sealField('dev text', 'a'), 'dev text');
+    assert.throws(() => fc.sealField('enc:v1:x', 'a'), fc.FieldCryptoError);
+  });
 });
 
 await test('wrong key fails; previous key decrypts after rotation; no key cannot read', () => {
   const sealed = fc.sealField('rotate me', 'aad:r');
   const other = crypto.randomBytes(32).toString('base64');
-  withKeys(other, undefined, () => assert.throws(() => fc.openField(sealed, 'aad:r'), fc.FieldCryptoError));
+  withKeys(other, undefined, () => assert.throws(() => fc.openField(sealed, 'aad:r'), /key that is not configured/));
+  withKeys(KEY, KEY, () => assert.strictEqual(fc.openField(sealed, 'aad:r'), 'rotate me'));
+  // After rotation, new writes carry the new key id.
+  withKeys(other, KEY, () => assert.notStrictEqual(Buffer.from(fc.sealField('n', 'a').slice(7), 'base64').subarray(1, 5).toString('hex'), Buffer.from(sealed.slice(7), 'base64').subarray(1, 5).toString('hex')));
   withKeys(other, KEY, () => assert.strictEqual(fc.openField(sealed, 'aad:r'), 'rotate me'));
   withKeys(undefined, undefined, () => assert.throws(() => fc.openField(sealed, 'aad:r'), /not set/));
   withKeys(Buffer.alloc(16).toString('base64'), undefined, () => assert.throws(() => fc.sealField('x', 'a'), /32 bytes/));
@@ -187,6 +231,7 @@ await test('migration: dry run counts legacy plaintext, --apply encrypts it, re-
 
   const done = await encryptPrivateFields(pool, { apply: true });
   assert.strictEqual(done.documents.encrypted, 2);
+  assert.strictEqual(done.documents.verified, 2, 'every written row is read back and decrypted');
   if (relational) {
     assert.strictEqual(done.directMessages.encrypted, 1);
     assert.strictEqual(done.conversations.encrypted, 1);
@@ -217,6 +262,53 @@ await test('a ciphertext copied onto another message does not decrypt', async ()
   const fresh = new DurableCollaborateDatabase({ pool });
   await assert.rejects(() => fresh.syncFromStore(), fc.FieldCryptoError);
   await pg.query(`DELETE FROM collaborate_documents WHERE id='msg_copy'`);
+});
+
+await test('migration reports corrupted ciphertext as unreadable and never treats it as plaintext', async () => {
+  await pg.query(
+    `INSERT INTO collaborate_documents (collection, id, doc, rev, updated_at)
+     VALUES ('message', 'msg_corrupt', $1::jsonb, nextval('collaborate_doc_rev_seq'), now())`,
+    [JSON.stringify({ id: 'msg_corrupt', conversationId: 'conv_legacy', senderId: alice.id, recipientId: bob.id, content: 'enc:v1:AAAAAAAAcorrupt', timestamp: '2026-01-02T00:00:00.000Z', status: 'read' })]
+  );
+  const rep = await encryptPrivateFields(pool, { apply: true, batchSize: 2 });
+  assert.strictEqual(rep.documents.unreadable, 1);
+  assert.deepStrictEqual(rep.documents.unreadableIds, ['message/msg_corrupt']);
+  assert.strictEqual(rep.documents.plaintext, 0);
+  const left = (await pg.query(`SELECT doc->>'content' c FROM collaborate_documents WHERE id='msg_corrupt'`)).rows[0].c;
+  assert.strictEqual(left, 'enc:v1:AAAAAAAAcorrupt', 'left untouched for investigation');
+  await pg.query(`DELETE FROM collaborate_documents WHERE id='msg_corrupt'`);
+});
+
+await test('production without a key: the message write is refused and nothing is stored in plaintext', async () => {
+  const { durableDb } = await import('../src/lib/db/index.ts');
+  const env = process.env.NODE_ENV;
+  const saved = process.env.COLLABORATE_DATA_KEY;
+  const before = (await pg.query(`SELECT count(*)::int n FROM collaborate_documents WHERE collection='message'`)).rows[0].n;
+  await durableDb.syncFromStore();
+  const epoch = durableDb.discardEpoch;
+  // No current key, production. The old key stays as decrypt-only so reads work and the WRITE is what fails.
+  delete process.env.COLLABORATE_DATA_KEY;
+  process.env.COLLABORATE_DATA_KEY_PREVIOUS = saved;
+  process.env.NODE_ENV = 'production';
+  let err;
+  try {
+    await durableDb.sendMessageAsync(alice.id, bob.id, 'must not be stored');
+    await durableDb.flush(true, epoch);
+  } catch (e) {
+    err = e;
+  } finally {
+    process.env.NODE_ENV = env;
+    process.env.COLLABORATE_DATA_KEY = saved;
+    delete process.env.COLLABORATE_DATA_KEY_PREVIOUS;
+  }
+  assert.ok(err instanceof fc.FieldCryptoError && /refusing to store private text unencrypted/.test(err.message), `got ${err}`);
+  assert.ok(!String(err.message).includes('must not be stored'), 'the error does not carry the text');
+  const dump = JSON.stringify((await pg.query(`SELECT doc FROM collaborate_documents`)).rows);
+  assert.ok(!dump.includes('must not be stored'), 'no plaintext written');
+  const after = (await pg.query(`SELECT count(*)::int n FROM collaborate_documents WHERE collection='message'`)).rows[0].n;
+  assert.strictEqual(after, before, 'no message row written');
+  // The unsaved message was discarded from memory too (a later flush cannot persist it).
+  assert.ok(!JSON.stringify(durableDb.getAllConversations().flatMap((c) => durableDb.getMessagesForConversation(c.id))).includes('must not be stored'));
 });
 
 console.log(`\n${passed}/${total} passed`);
