@@ -17,8 +17,13 @@ import {
   encryptionConfigured,
   isEncrypted,
   messageRowAad,
+  openDocument,
   openField,
+  PRIVATE_DOCUMENT_FIELDS,
+  privateFieldsOf,
   sealDocumentJson,
+  verificationNotesAad,
+  auditNotesAad,
   sealField,
 } from '../security/field-crypto';
 
@@ -38,6 +43,8 @@ export interface EncryptReport {
   documents: Counts;
   directMessages: Counts & { available: boolean };
   conversations: Counts & { available: boolean };
+  verificationNotes: Counts & { available: boolean };
+  auditNotes: Counts & { available: boolean };
 }
 
 export interface EncryptOptions {
@@ -80,6 +87,39 @@ function verify(c: Counts, stored: string, expected: string, aad: string, what: 
   c.verified++;
 }
 
+/** Encrypts one nullable text column of a table keyed by a text id. */
+async function encryptColumn(
+  pool: any,
+  c: Counts & { available: boolean },
+  table: string,
+  column: string,
+  aadFor: (id: string) => string,
+  apply: boolean,
+  canCheck: boolean,
+  batchSize: number
+) {
+  if (!(c.available = await tableExists(pool, table))) return;
+  let afterId = '';
+  for (;;) {
+    const rows =
+      (await pool.query(`SELECT id, ${column} AS v FROM ${table} WHERE id > $1 AND ${column} IS NOT NULL ORDER BY id LIMIT $2`, [afterId, batchSize])).rows || [];
+    if (rows.length === 0) return;
+    for (const r of rows) {
+      const aad = aadFor(r.id);
+      if (!classify(c, r.id, r.v, aad, canCheck) || !apply) continue;
+      const upd = await pool.query(`UPDATE ${table} SET ${column} = $2 WHERE id = $1 AND ${column} = $3`, [r.id, sealField(r.v, aad), r.v]);
+      if (affected(upd) !== 1) {
+        c.skippedConcurrent++;
+        continue;
+      }
+      c.encrypted++;
+      const back = (await pool.query(`SELECT ${column} AS v FROM ${table} WHERE id = $1`, [r.id])).rows[0]?.v;
+      verify(c, back, r.v, aad, `${table}/${r.id}`);
+    }
+    afterId = rows[rows.length - 1].id;
+  }
+}
+
 export async function encryptPrivateFields(pool: any, { apply, batchSize = 500 }: EncryptOptions): Promise<EncryptReport> {
   const canCheck = encryptionConfigured();
   if (apply && !canCheck) {
@@ -89,45 +129,71 @@ export async function encryptPrivateFields(pool: any, { apply, batchSize = 500 }
     documents: counts(),
     directMessages: { ...counts(), available: false },
     conversations: { ...counts(), available: false },
+    verificationNotes: { ...counts(), available: false },
+    auditNotes: { ...counts(), available: false },
   };
 
-  // Documents: keyset over (collection, id).
+  // Documents: keyset over (collection, id), every collection with private fields.
+  const collections = Object.keys(PRIVATE_DOCUMENT_FIELDS);
   let after: [string, string] = ['', ''];
   for (;;) {
     const res = await pool.query(
       `SELECT collection, id, doc, rev FROM collaborate_documents
-        WHERE collection IN ('message', 'conversation') AND doc IS NOT NULL AND (collection, id) > ($1, $2)
+        WHERE collection = ANY($4::text[]) AND doc IS NOT NULL AND (collection, id) > ($1, $2)
         ORDER BY collection, id LIMIT $3`,
-      [after[0], after[1], batchSize]
+      [after[0], after[1], batchSize, collections]
     );
     const rows = res.rows || [];
     if (rows.length === 0) break;
     for (const r of rows) {
       const doc = typeof r.doc === 'string' ? JSON.parse(r.doc) : r.doc;
-      const field = r.collection === 'message' ? 'content' : 'lastMessage.content';
-      const value = r.collection === 'message' ? doc?.content : doc?.lastMessage?.content;
-      if (typeof value !== 'string') continue;
-      const aad = documentAad(r.collection, r.id, field);
-      if (!classify(report.documents, `${r.collection}/${r.id}`, value, aad, canCheck) || !apply) continue;
-      const sealed = sealDocumentJson(r.collection, r.id, JSON.stringify(doc));
+      const fields = privateFieldsOf(r.collection, doc);
+      if (fields.length === 0) continue;
+      // One count per document: plaintext if any private field is plaintext, unreadable if any fails.
+      let needs = false;
+      let bad = false;
+      for (const [path, value] of fields) {
+        if (!isEncrypted(value)) needs = true;
+        else if (canCheck && !readable(value, documentAad(r.collection, r.id, path))) bad = true;
+      }
+      const c = report.documents;
+      c.scanned++;
+      if (bad) {
+        c.unreadable++;
+        c.unreadableIds.push(`${r.collection}/${r.id}`);
+        continue;
+      }
+      if (!needs) {
+        c.alreadyEncrypted++;
+        continue;
+      }
+      c.plaintext++;
+      if (!apply) continue;
+      const plain = openDocument(r.collection, r.id, structuredClone(doc)); // decrypt any already-sealed field
+      const sealed = sealDocumentJson(r.collection, r.id, JSON.stringify(plain));
       const upd = await pool.query(
         `UPDATE collaborate_documents SET doc = $3::jsonb, rev = nextval('collaborate_doc_rev_seq'), updated_at = now()
           WHERE collection = $1 AND id = $2 AND rev = $4 RETURNING rev`,
         [r.collection, r.id, sealed, r.rev]
       );
       if (!upd.rows?.length) {
-        report.documents.skippedConcurrent++;
+        c.skippedConcurrent++;
         continue;
       }
-      report.documents.encrypted++;
+      c.encrypted++;
       const back = (await pool.query('SELECT doc FROM collaborate_documents WHERE collection = $1 AND id = $2', [r.collection, r.id])).rows[0]?.doc;
       const b = typeof back === 'string' ? JSON.parse(back) : back;
-      verify(report.documents, r.collection === 'message' ? b?.content : b?.lastMessage?.content, value, aad, `${r.collection}/${r.id}`);
+      const plainFields = new Map(privateFieldsOf(r.collection, plain));
+      for (const [path, value] of privateFieldsOf(r.collection, b)) {
+        if (!isEncrypted(value) || openField(value, documentAad(r.collection, r.id, path)) !== plainFields.get(path)) {
+          throw new Error(`verification failed for ${r.collection}/${r.id}: stopping`);
+        }
+      }
+      c.verified++;
     }
     const last = rows[rows.length - 1];
     after = [last.collection, last.id];
   }
-
   // Relational mirror (present only where the legacy tables exist).
   if ((report.directMessages.available = await tableExists(pool, 'direct_messages'))) {
     let afterId = '';
@@ -181,5 +247,8 @@ export async function encryptPrivateFields(pool: any, { apply, batchSize = 500 }
       afterId = rows[rows.length - 1].id;
     }
   }
+  // Table and column names below are constants, never input.
+  await encryptColumn(pool, report.verificationNotes, 'verification_requests', 'reviewer_notes', verificationNotesAad, apply, canCheck, batchSize);
+  await encryptColumn(pool, report.auditNotes, 'verification_audit_logs', 'notes', auditNotesAad, apply, canCheck, batchSize);
   return report;
 }

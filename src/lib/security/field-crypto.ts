@@ -120,30 +120,48 @@ export function openField(value: string, aad: string): string {
 }
 
 // ─── Document-store fields ───────────────────────────────────────────────────────────────────────
-// collaborate_documents rows: message.content and conversation.lastMessage.content.
+// Private free-text fields of collaborate_documents rows (dotted paths). None is used in SQL filters,
+// sorting or search, so encrypting them does not change any query.
+
+export const PRIVATE_DOCUMENT_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  message: ['content'],
+  conversation: ['lastMessage.content'],
+  verification_request: ['evidenceSummary', 'reviewerNotes'], // identity evidence; admin review notes
+  verification_audit: ['notes'],
+  abuse_report: ['details'], // reporter's account of the abuse
+};
 
 export const documentAad = (collection: string, id: string, field: string) => `collaborate:${collection}:${id}:${field}`;
 
+function getPath(doc: any, path: string): any {
+  return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), doc);
+}
+function setPath(doc: any, path: string, value: string) {
+  const keys = path.split('.');
+  const parent = keys.slice(0, -1).reduce((o, k) => o[k], doc);
+  parent[keys[keys.length - 1]] = value;
+}
+
+/** Each private field of a document: [path, value] for string values only. */
+export function privateFieldsOf(collection: string, doc: any): [string, string][] {
+  return (PRIVATE_DOCUMENT_FIELDS[collection] ?? [])
+    .map((p) => [p, getPath(doc, p)] as [string, any])
+    .filter((e): e is [string, string] => typeof e[1] === 'string');
+}
+
 /** The JSON to store for a document: private fields sealed. `json` is the plaintext serialization. */
 export function sealDocumentJson(collection: string, id: string, json: string | null): string | null {
-  if (json === null || (collection !== 'message' && collection !== 'conversation')) return json;
+  if (json === null || !PRIVATE_DOCUMENT_FIELDS[collection]) return json;
   const doc = JSON.parse(json);
-  if (collection === 'message' && typeof doc.content === 'string') {
-    doc.content = sealField(doc.content, documentAad(collection, id, 'content'));
-  } else if (collection === 'conversation' && typeof doc.lastMessage?.content === 'string') {
-    doc.lastMessage.content = sealField(doc.lastMessage.content, documentAad(collection, id, 'lastMessage.content'));
-  }
+  for (const [path, value] of privateFieldsOf(collection, doc)) setPath(doc, path, sealField(value, documentAad(collection, id, path)));
   return JSON.stringify(doc);
 }
 
 /** Decrypts a stored document in place (key order is kept). Returns it for chaining. */
 export function openDocument<T>(collection: string, id: string, doc: T): T {
-  const d = doc as any;
-  if (!d) return doc;
-  if (collection === 'message' && isEncrypted(d.content)) {
-    d.content = openField(d.content, documentAad(collection, id, 'content'));
-  } else if (collection === 'conversation' && isEncrypted(d.lastMessage?.content)) {
-    d.lastMessage.content = openField(d.lastMessage.content, documentAad(collection, id, 'lastMessage.content'));
+  if (!doc || !PRIVATE_DOCUMENT_FIELDS[collection]) return doc;
+  for (const [path, value] of privateFieldsOf(collection, doc)) {
+    if (isEncrypted(value)) setPath(doc, path, openField(value, documentAad(collection, id, path)));
   }
   return doc;
 }
@@ -153,3 +171,5 @@ export function openDocument<T>(collection: string, id: string, doc: T): T {
 export const messageRowAad = (messageId: string) => `collaborate:direct_messages:${messageId}:content`;
 /** The conversation row is unique per participant pair; its id is not known before the upsert. */
 export const conversationRowAad = (p1: string, p2: string) => `collaborate:conversations:${p1}|${p2}:last_message_content`;
+export const verificationNotesAad = (requestId: string) => `collaborate:verification_requests:${requestId}:reviewer_notes`;
+export const auditNotesAad = (auditId: string) => `collaborate:verification_audit_logs:${auditId}:notes`;

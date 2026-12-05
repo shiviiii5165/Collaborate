@@ -311,6 +311,39 @@ await test('production without a key: the message write is refused and nothing i
   assert.ok(!JSON.stringify(durableDb.getAllConversations().flatMap((c) => durableDb.getMessagesForConversation(c.id))).includes('must not be stored'));
 });
 
+await test('verification evidence, reviewer notes and abuse-report details are encrypted at rest', async () => {
+  const { durableDb } = await import('../src/lib/db/index.ts');
+  await durableDb.syncFromStore();
+  const vr = durableDb.submitVerificationRequest(alice.id, 'identity', 'passport no. X1234567');
+  const rep = durableDb.submitAbuseReport(alice.id, bob.id, 'harassment', 'he sent threats at 2am');
+  await durableDb.flush(true);
+  const dump = JSON.stringify((await pg.query(`SELECT doc FROM collaborate_documents WHERE collection IN ('verification_request','abuse_report')`)).rows);
+  assert.ok(!dump.includes('X1234567') && !dump.includes('threats'), 'no plaintext at rest');
+  const v = (await pg.query(`SELECT doc FROM collaborate_documents WHERE collection='verification_request' AND id=$1`, [vr.id])).rows[0].doc;
+  assert.ok(v.evidenceSummary.startsWith('enc:v1:') && v.category === 'identity' && v.status === 'pending', 'only the private field is sealed');
+
+  const other = new DurableCollaborateDatabase({ pool });
+  await other.syncFromStore();
+  const loaded = other.getAllVerificationRequests?.() ?? Object.values(other['state'].verificationRequests);
+  assert.strictEqual(loaded.find((x) => x.id === vr.id).evidenceSummary, 'passport no. X1234567');
+  assert.strictEqual(other['state'].abuseReports[rep.id].details, 'he sent threats at 2am');
+
+  // Legacy plaintext abuse report: migrated.
+  await pg.query(
+    `INSERT INTO collaborate_documents (collection, id, doc, rev, updated_at)
+     VALUES ('abuse_report', 'rep_legacy', $1::jsonb, nextval('collaborate_doc_rev_seq'), now())`,
+    [JSON.stringify({ id: 'rep_legacy', reporterId: alice.id, reportedMemberId: bob.id, reason: 'spam', details: 'legacy detail text', status: 'pending', createdAt: '2026-01-01T00:00:00.000Z' })]
+  );
+  const res = await encryptPrivateFields(pool, { apply: true });
+  assert.strictEqual(res.documents.encrypted, 1);
+  assert.strictEqual(res.documents.verified, 1);
+  const after = (await pg.query(`SELECT doc FROM collaborate_documents WHERE id='rep_legacy'`)).rows[0].doc;
+  assert.ok(after.details.startsWith('enc:v1:') && after.reason === 'spam');
+  const fresh = new DurableCollaborateDatabase({ pool });
+  await fresh.syncFromStore();
+  assert.strictEqual(fresh['state'].abuseReports['rep_legacy'].details, 'legacy detail text');
+});
+
 console.log(`\n${passed}/${total} passed`);
 if (passed !== total) process.exitCode = 1;
 process.exit(process.exitCode ?? 0);
